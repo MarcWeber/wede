@@ -97,21 +97,21 @@ file_hide_patterns:
   - .cache
   - target
 
-# Controls which tab types appear in the hamburger menu.
-# Set to false to hide a tab type. Omit the field to show all tabs.
+# choose: users control the menu entry; force: keep the entry available;
+# force-visible: keep the entry available and the tab open; false disables it.
 visible_tab_types:
-  files: true
-  search: true
-  code: true
-  terminals: true
-  web: true
-  git: true
-  api: true
-  log: true
-  help: true
-  chat: true
-  settings: true
-  session-tabs: true
+  files: choose
+  search: choose
+  code: choose
+  terminals: choose
+  web: choose
+  git: choose
+  api: choose
+  log: choose
+  help: choose
+  chat: choose
+  settings: force-visible
+  session-tabs: choose
 
 # Allow creating workspaces from arbitrary directory paths.
 workspace_allow_custom_directory: true

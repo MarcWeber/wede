@@ -6,6 +6,7 @@ import WorkspaceSwitcher from './WorkspaceSwitcher'
 import type { AuthFetch, EditorSettings } from '../types'
 import type { UiOrientation, UiScale } from '../lib/uiScale'
 import type { useWorkspaces } from '../hooks/useWorkspaces'
+import type { VisibleTabPolicy } from '../hooks/useCollab'
 import { useMediaSettings, type ImageViewMode, type PdfViewMode } from '../lib/mediaSettings'
 import { Eye, EyeOff } from 'lucide-react'
 
@@ -35,6 +36,7 @@ interface SettingsProps {
   onDesktopModeChange: (v: boolean) => void
   onLogout: () => void
   visibleTabTypes: Record<string, boolean> | null
+  visibleTabPolicies: Record<string, VisibleTabPolicy> | null
   onVisibleTabTypesChange: (types: Record<string, boolean>) => void
   uiScale: UiScale
   onUiScaleChange: (scale: UiScale) => void
@@ -45,7 +47,7 @@ interface SettingsProps {
   allowCustomDirectory?: boolean
 }
 
-export default function Settings({ visible, onClose, workspace, editorSettings, onEditorSettingsChange, lspAvailable, authFetch, role, workspaceId, username, onUsernameChange, onTrustChange, desktopMode, onDesktopModeChange, onLogout, visibleTabTypes, onVisibleTabTypesChange, uiScale, onUiScaleChange, uiScaleEnabled, onToggleUiScale, uiOrientation, workspacesApi, allowCustomDirectory = false }: SettingsProps) {
+export default function Settings({ visible, onClose, workspace, editorSettings, onEditorSettingsChange, lspAvailable, authFetch, role, workspaceId, username, onUsernameChange, onTrustChange, desktopMode, onDesktopModeChange, onLogout, visibleTabTypes, visibleTabPolicies, onVisibleTabTypesChange, uiScale, onUiScaleChange, uiScaleEnabled, onToggleUiScale, uiOrientation, workspacesApi, allowCustomDirectory = false }: SettingsProps) {
   const [name, setName] = useState(username || '')
   const [savedName, setSavedName] = useState(false)
   const [media, setMedia] = useMediaSettings()
@@ -291,15 +293,15 @@ export default function Settings({ visible, onClose, workspace, editorSettings, 
         {visibleTabTypes && (
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-text-muted mb-3">Tab visibility</h3>
-            <p className="text-[10px] text-text-muted mb-2">Show or hide menu entries. Changes are saved in this browser.</p>
+            <p className="text-[10px] text-text-muted mb-2">Choose which menu entries to show. Server policies may lock a choice or keep a tab open.</p>
             <div className="flex flex-wrap gap-1.5">
               {Object.entries(visibleTabTypes).filter(([kind]) => kind !== 'rrcontrol').map(([kind, shown]) => (
-                <label key={kind} className="flex items-center gap-3 bg-bg-primary border border-border rounded-lg px-3 py-2 cursor-pointer group">
+                <label key={kind} className={`flex items-center gap-3 bg-bg-primary border border-border rounded-lg px-3 py-2 group ${visibleTabPolicies?.[kind] === 'choose' || !visibleTabPolicies?.[kind] ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
                   <div className="flex items-center gap-2">
                     {shown ? <Eye className="w-3.5 h-3.5 text-text-muted" /> : <EyeOff className="w-3.5 h-3.5 text-text-muted" />}
-                    <span className="text-xs text-text-secondary group-hover:text-text-primary transition-colors capitalize">{TAB_LABELS[kind] ?? kind}</span>
+                    <span className="text-xs text-text-secondary group-hover:text-text-primary transition-colors capitalize" title={visibleTabPolicies?.[kind] === 'force-visible' ? 'Always visible in the tab strip' : visibleTabPolicies?.[kind] === 'force' ? 'Always available in the hamburger menu' : visibleTabPolicies?.[kind] === 'false' ? 'Disabled by server configuration' : undefined}>{TAB_LABELS[kind] ?? kind}</span>
                   </div>
-                  <Toggle checked={shown} onChange={(v) => {
+                  <Toggle checked={shown} disabled={!!visibleTabPolicies?.[kind] && visibleTabPolicies[kind] !== 'choose'} onChange={(v) => {
                     const next = { ...visibleTabTypes, [kind]: v }
                     onVisibleTabTypesChange(next)
                   }} />
@@ -481,16 +483,18 @@ export default function Settings({ visible, onClose, workspace, editorSettings, 
 
 interface ToggleProps {
   checked: boolean
+  disabled?: boolean
   onChange: (checked: boolean) => void
 }
 
-function Toggle({ checked, onChange }: ToggleProps) {
+function Toggle({ checked, disabled, onChange }: ToggleProps) {
   return (
     <input
       type="checkbox"
       checked={checked}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.checked)}
-      className="w-4 h-4 shrink-0 cursor-pointer"
+      className={`w-4 h-4 shrink-0 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
     />
   )
 }

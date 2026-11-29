@@ -26,7 +26,7 @@ import MarkdownPreview from './MarkdownPreview'
 import { ImagePreview, BinaryNotice } from './ImagePreview'
 import { PdfPreview, VideoPreview } from './MediaPreview'
 import { useLSP } from '../hooks/useLSP'
-import { useCollab } from '../hooks/useCollab'
+import { useCollab, type VisibleTabPolicy } from '../hooks/useCollab'
 import { useYDoc } from '../hooks/useYDoc'
 import Chat from './Chat'
 import ApiClient from './ApiClient'
@@ -107,6 +107,15 @@ export interface ContainerInfo {
 }
 
 type ViewKind = 'files' | 'search' | 'code' | 'web' | 'git' | 'api' | 'settings' | 'log' | 'help' | 'terminals' | 'chat' | 'session-tabs' | 'rrcontrol'
+
+function enforceVisibleTabPolicies(visible: Partial<Record<ViewKind, boolean>>, policies: Record<string, VisibleTabPolicy> | null | undefined): Record<ViewKind, boolean> {
+  const next = { ...DEFAULT_VISIBLE, ...visible }
+  for (const [kind, policy] of Object.entries(policies ?? {})) {
+    if (policy === 'false') next[kind as ViewKind] = false
+    else if (policy === 'force-visible') next[kind as ViewKind] = true
+  }
+  return next
+}
 
 // The layout a fresh install starts with (and what "Reset view" restores).
 const DEFAULT_VISIBLE: Record<ViewKind, boolean> = {
@@ -344,13 +353,14 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
   // The WebSocket is the single path: connects → server sends init packet → layout set once.
   // The initReceived gate prevents the save effect from running before init arrives.
   const [initReceived, setInitReceived] = useState(false)
-  const { selfId, roster: collabRoster, presenter, visibleTabTypes, startLead, stopLead, setViewing: setCollabViewing, setTabs: setCollabTabs, pointers: collabPointers, sendPointer, sendWindow, onWindow, sendTerminals, onTerminals, setPushTabs } = useCollab(workspaceId, token, username, tabSession.name, collabContext, handleKicked, (data) => {
+  const { selfId, roster: collabRoster, presenter, visibleTabTypes, startLead, stopLead, setViewing: setCollabViewing, setTabs: setCollabTabs, pointers: collabPointers, sendPointer, sendWindow, onWindow, sendTerminals, onTerminals, setPushTabs } = useCollab(workspaceId, token, username, tabSession.name, collabContext, handleKicked, (data, tabPolicies) => {
     // Server always sends init. For existing sessions: data contains the saved layout.
     // For new sessions: data is null, client uses default layout.
 
     // New session — no saved layout, use defaults
     if (data == null) {
       if (debug) logInitPath('new-session')
+      setLayout((prev) => ({ ...prev, visible: enforceVisibleTabPolicies(prev.visible, tabPolicies) }))
       setInitReceived(true)
       return
     }
@@ -586,7 +596,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         return extra.length ? [...restoredTabs, ...extra] : restoredTabs
       })(),
       activeTab: restoredActiveTab,
-      visible: l.visible ? { ...DEFAULT_VISIBLE, ...(l.visible as Partial<Record<ViewKind, boolean>>) } : prev.visible,
+      visible: enforceVisibleTabPolicies(l.visible ? l.visible as Partial<Record<ViewKind, boolean>> : prev.visible, tabPolicies),
       tabOrder: prev.tabOrder,
       fileIds: restoredFileIds.length ? restoredFileIds : prev.fileIds,
       activeFileId: restoredFileIds.length ? restoredFileIds[0] : prev.activeFileId,
@@ -644,7 +654,10 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
   // These replace the old individual setState calls throughout the component.
   const setTabs = useCallback((up: React.SetStateAction<Tab[]>) => setLayout(p => ({ ...p, tabs: typeof up === 'function' ? up(p.tabs) : up })), [])
   const setActiveTab = useCallback((up: React.SetStateAction<string | null>) => setLayout(p => ({ ...p, activeTab: typeof up === 'function' ? up(p.activeTab) : up })), [])
-  const setVisible = useCallback((up: React.SetStateAction<Record<ViewKind, boolean>>) => setLayout(p => ({ ...p, visible: typeof up === 'function' ? up(p.visible) : up })), [])
+  const setVisible = useCallback((up: React.SetStateAction<Record<ViewKind, boolean>>) => setLayout(p => {
+    const requested = typeof up === 'function' ? up(p.visible) : up
+    return { ...p, visible: enforceVisibleTabPolicies(requested, visibleTabTypes) }
+  }), [visibleTabTypes])
   const setTabOrder = useCallback((up: React.SetStateAction<string[]>) => setLayout(p => ({ ...p, tabOrder: typeof up === 'function' ? up(p.tabOrder) : up })), [])
   const setFileIds = useCallback((up: React.SetStateAction<number[]>) => setLayout(p => ({ ...p, fileIds: typeof up === 'function' ? up(p.fileIds) : up })), [])
   const setActiveFileId = useCallback((up: React.SetStateAction<number>) => setLayout(p => ({ ...p, activeFileId: typeof up === 'function' ? up(p.activeFileId) : up })), [])
@@ -917,6 +930,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
 
   const toggleVisible = useCallback((kind: ViewKind) => {
     setLayout(prev => {
+      if (visibleTabTypes?.[kind] === 'force-visible' && prev.visible[kind]) return prev
       const noInstances =
         (kind === 'files' && prev.fileIds.length === 0) ||
         (kind === 'web' && !prev.tabs.some((t) => t.type === 'browser')) ||
@@ -973,7 +987,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       }
       return { ...prev, visible: { ...prev.visible, [kind]: turningOn } }
     })
-  }, [terminalsApi])
+  }, [terminalsApi, visibleTabTypes])
 
   const showView = useCallback((kind: ViewKind) => {
     setLayout(prev => {
@@ -1340,21 +1354,29 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     const merged: Record<string, boolean> = {}
     const hiddenByDefault = new Set(['api', 'log', 'chat'])
     for (const kind of VIEW_TABS.map(v => v.kind)) merged[kind] = !hiddenByDefault.has(kind)
-    // Apply server config
-    if (visibleTabTypes) {
-      for (const [k, v] of Object.entries(visibleTabTypes)) {
-        merged[k] = v
-      }
-    }
     // Apply local overrides
     for (const [k, v] of Object.entries(localVisibleTabTypes)) {
       merged[k] = v
     }
-    // Keep RR Control available to teachers whenever enabled; it is not a
-    // user-toggleable tab, and old saved visibility preferences must not hide it.
-    if (rrControlEnabled && teacher) merged['rrcontrol'] = true
+    // Server policies override browser-local preferences.
+    for (const [kind, policy] of Object.entries(visibleTabTypes ?? {})) {
+      if (policy === 'false') merged[kind] = false
+      else if (policy === 'force' || policy === 'force-visible') merged[kind] = true
+    }
+    if (rrControlEnabled && teacher && visibleTabTypes?.rrcontrol !== 'false') merged.rrcontrol = true
+    else merged.rrcontrol = false
     return merged
   }, [visibleTabTypes, localVisibleTabTypes, rrControlEnabled, teacher])
+
+  useEffect(() => {
+    if (!visibleTabTypes) return
+    setLayout((prev) => {
+      const visible = enforceVisibleTabPolicies(prev.visible, visibleTabTypes)
+      return Object.keys(visible).every((kind) => visible[kind as ViewKind] === prev.visible[kind as ViewKind])
+        ? prev
+        : { ...prev, visible }
+    })
+  }, [visibleTabTypes])
 
   // Expose FileExplorer's refresh + new-file/folder triggers for the command palette and SSE watcher.
   const explorerActionsRef = useRef<ExplorerActions | null>(null)
@@ -2042,7 +2064,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     setMdPreviewPaths(new Set())
     terminalsApi.resetTerminals()
     setMenuOpen(false)
-  }, [terminalsApi])
+  }, [terminalsApi, setVisible])
 
   // Flatten layout — collect all tabs from nested containers (floating, left,
   // bottom, right) and append them to the main container's tab list, then
@@ -2149,7 +2171,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     }
     if (e.termId != null) { terminalsApi.closeTerminal(e.termId, () => setVisible(v => ({ ...v, terminals: false }))); return }
     setVisible((v) => ({ ...v, [e.kind]: false }))
-  }, [entries, closeTab, terminalsApi, lockedShells, forgetShellMapping, fileIds])
+  }, [entries, closeTab, terminalsApi, lockedShells, forgetShellMapping, fileIds, setVisible])
 
   const closeSelectedShells = useCallback((ids: string[], includeLocked = false) => {
     const closeFileIds = new Set<number>()
@@ -2173,7 +2195,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       setFileIds(next)
       if (next.length === 0) setVisible((v) => ({ ...v, files: false }))
     }
-  }, [entries, closeTab, terminalsApi, lockedShells, forgetShellMapping, fileIds])
+  }, [entries, closeTab, terminalsApi, lockedShells, forgetShellMapping, fileIds, setVisible])
 
   // hideSelectedShells hides the given tabs instead of closing them — the
   // layout position is preserved. File tabs are hidden individually (their
@@ -2204,7 +2226,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         return next
       })
     }
-  }, [entries, hideTab])
+  }, [entries, hideTab, setVisible])
 
   const reorderShell = useCallback((from: string, to: string, after = false) => {
     setTabOrder((prev) => {
@@ -3238,6 +3260,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
             onDesktopModeChange={setDesktopMode}
             onLogout={onLogout}
             visibleTabTypes={mergedVisibleTabTypes}
+            visibleTabPolicies={visibleTabTypes}
             onVisibleTabTypesChange={setLocalVisibleTabTypes}
             uiScale={uiScale}
             onUiScaleChange={updateUiScale}
@@ -3361,7 +3384,13 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
      <ViewMenu
        views={filteredViews}
        visible={visible}
-       onToggle={(kind) => toggleVisible(kind as ViewKind)}
+       onToggle={(kind) => {
+         if (visibleTabTypes?.[kind] === 'force-visible') {
+           showView(kind as ViewKind)
+           return
+         }
+         toggleVisible(kind as ViewKind)
+       }}
       onAdd={(kind) => {
         // Debounce to prevent double-fire from swipe gestures
         if (addingViewRef.current === kind) return

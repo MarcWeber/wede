@@ -20,6 +20,45 @@ import (
 
 // ── Config schema ────────────────────────────────────────────────────────────
 
+type VisibleTabPolicy string
+
+const (
+	VisibleTabChoose       VisibleTabPolicy = "choose"
+	VisibleTabForce        VisibleTabPolicy = "force"
+	VisibleTabForceVisible VisibleTabPolicy = "force-visible"
+	VisibleTabDisabled     VisibleTabPolicy = "false"
+)
+
+// UnmarshalJSON accepts legacy booleans as well as the explicit visibility
+// policies. A legacy true allowed a user choice; false disabled the tab type.
+func (p *VisibleTabPolicy) UnmarshalJSON(data []byte) error {
+	var enabled bool
+	if err := json.Unmarshal(data, &enabled); err == nil {
+		if enabled {
+			*p = VisibleTabChoose
+		} else {
+			*p = VisibleTabDisabled
+		}
+		return nil
+	}
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return fmt.Errorf("visible_tab_types values must be choose, force, force-visible, or false")
+	}
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "false" {
+		*p = VisibleTabDisabled
+		return nil
+	}
+	switch VisibleTabPolicy(value) {
+	case VisibleTabChoose, VisibleTabForce, VisibleTabForceVisible:
+		*p = VisibleTabPolicy(value)
+		return nil
+	default:
+		return fmt.Errorf("invalid visible_tab_types policy %q (want choose, force, force-visible, or false)", value)
+	}
+}
+
 // Config is the merged runtime configuration. It intentionally keeps the
 // legacy single-password fields for backwards compatibility; when Users is
 // non-empty each configured user signs in with their own entry.
@@ -72,11 +111,9 @@ type Config struct {
 	// broadcasts, etc.). Defaults to false.
 	Debug bool `json:"debug,omitempty"`
 
-	// VisibleTabTypes controls which tab types are shown in the hamburger menu.
-	// Keys are tab type names (files, search, code, terminals, web, git, api,
-	// log, help, chat, settings). Values are booleans. Only tabs listed as true
-	// are usable. If omitted, all tabs default to true.
-	VisibleTabTypes map[string]bool `json:"visible_tab_types,omitempty"`
+	// VisibleTabTypes controls whether users can choose, must be able to choose,
+	// must keep visible, or may not use each tab type.
+	VisibleTabTypes map[string]VisibleTabPolicy `json:"visible_tab_types,omitempty"`
 
 	// ViewImage controls how image files are opened by default:
 	//   "tab-viewer" — embed the image viewer in a tab (default)
@@ -130,7 +167,7 @@ type WorkspaceConfig struct {
 	LegacyOpenToAnybody bool `json:"-"`
 	// VisibleTabTypes overrides which tab types are shown for this workspace.
 	// Merged with global config: workspace-level values override global values.
-	VisibleTabTypes map[string]bool `json:"visible_tab_types,omitempty"`
+	VisibleTabTypes map[string]VisibleTabPolicy `json:"visible_tab_types,omitempty"`
 }
 
 // EffectiveTimeout returns the template timeout, falling back to def.
@@ -147,11 +184,11 @@ func (w WorkspaceConfig) EffectiveTimeout(def int) int {
 // EffectiveVisibleTabTypes merges global visible_tab_types with workspace-level
 // overrides. If global is nil, all tabs default to true. Workspace-level entries
 // override the global values. Returns nil if both are nil (meaning all tabs visible).
-func (w WorkspaceConfig) EffectiveVisibleTabTypes(global map[string]bool) map[string]bool {
+func (w WorkspaceConfig) EffectiveVisibleTabTypes(global map[string]VisibleTabPolicy) map[string]VisibleTabPolicy {
 	if global == nil && w.VisibleTabTypes == nil {
 		return nil
 	}
-	merged := make(map[string]bool)
+	merged := make(map[string]VisibleTabPolicy)
 	if global != nil {
 		for k, v := range global {
 			merged[k] = v

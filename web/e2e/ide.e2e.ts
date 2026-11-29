@@ -72,6 +72,40 @@ bare('signing in transitions to the IDE', async ({ page }) => {
   expect(pageErrors).toEqual([])
 })
 
+bare('force-visible Settings overrides saved and browser-local hidden state', async ({ page }) => {
+  await installBackend(page, {
+    collab: (ws) => ws.send(JSON.stringify({
+      type: 'init',
+      id: 'self',
+      visibleTabTypes: { settings: 'force-visible' },
+      data: {
+        layout: {
+          next_tab_id: 2,
+          main: { tabs: [{ id: 1, type: 'files', name: 'files:1' }], selected_tab: 1 },
+          focused_tab_id: 1,
+        },
+        visible: { files: true, settings: false },
+      },
+      members: [],
+    })),
+  })
+  await seed(page, 'themed')
+  await page.addInitScript(() => {
+    localStorage.setItem('wede_token', 'wede_session_token_abc')
+    localStorage.setItem('wede_username', 'dev')
+    localStorage.setItem('wede_role', 'owner')
+    localStorage.setItem('wede_visible_tab_types', JSON.stringify({ settings: false }))
+  })
+
+  await page.goto('/')
+
+  await expect(page.getByText('Settings', { exact: true }).first()).toBeVisible()
+  await page.getByRole('menuitemcheckbox', { name: 'Settings' }).click()
+  await expect(page.getByText('Settings', { exact: true }).first()).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Reset view' }).click()
+  await expect(page.getByText('Settings', { exact: true }).first()).toBeVisible()
+})
+
 test('opens a file from the explorer into a real CodeMirror editor', async ({ wede }) => {
   const { page } = wede
   await seed(page, 'authed')

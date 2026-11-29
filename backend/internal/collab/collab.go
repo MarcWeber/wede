@@ -20,6 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"wede/backend/internal/auth"
+	"wede/backend/internal/config"
 	"wede/backend/internal/presence"
 )
 
@@ -58,7 +59,7 @@ type Handler struct {
 	upgrader websocket.Upgrader
 	// visibleTabTypes controls which tab types are shown in the hamburger menu.
 	// nil means all tabs are visible.
-	visibleTabTypes map[string]bool
+	visibleTabTypes map[string]config.VisibleTabPolicy
 	// tabSession fetches the saved layout for the connecting user.
 	tabSession TabSessionGetter
 }
@@ -68,7 +69,7 @@ type Handler struct {
 // canLead validates the teacher permission for starting a forced-follow lead.
 // visibleTabTypes controls which tab types are shown (nil = all visible).
 // tabSession fetches the saved layout for the connecting user (nil = no layout).
-func New(frameAncestors string, hub *presence.Hub, canLead func(username string) bool, visibleTabTypes map[string]bool, tabSession TabSessionGetter) *Handler {
+func New(frameAncestors string, hub *presence.Hub, canLead func(username string) bool, visibleTabTypes map[string]config.VisibleTabPolicy, tabSession TabSessionGetter) *Handler {
 	allowed := parseOrigins(frameAncestors)
 	return &Handler{
 		hub:     hub,

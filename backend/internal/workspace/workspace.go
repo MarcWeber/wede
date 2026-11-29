@@ -18,6 +18,7 @@ import (
 	"wede/backend/internal/chat"
 	"wede/backend/internal/collab"
 	"wede/backend/internal/collabdoc"
+	"wede/backend/internal/config"
 	"wede/backend/internal/dap"
 	"wede/backend/internal/files"
 	"wede/backend/internal/filewatcher"
@@ -60,7 +61,7 @@ type Workspace struct {
 	canLead func(username string) bool
 	// visibleTabTypes controls which tab types are shown in the hamburger menu.
 	// nil means all tabs are visible.
-	visibleTabTypes map[string]bool
+	visibleTabTypes map[string]config.VisibleTabPolicy
 	// fileHidePatterns are glob patterns for files/dirs hidden in the explorer.
 	fileHidePatterns []string
 	// tabSession fetches the saved layout for the connecting user.
@@ -358,8 +359,8 @@ type Manager struct {
 	allowedRoot          string // base dir under which new workspaces may be created ("" = no restriction)
 	allowCustomDir       bool   // permit POST /api/workspaces from an arbitrary path
 	canLead              func(username string) bool
-	visibleTabTypes      map[string]bool // global visible tab types from config
-	fileHidePatterns     []string        // glob patterns for hidden files in explorer
+	visibleTabTypes      map[string]config.VisibleTabPolicy // global visible tab types from config
+	fileHidePatterns     []string                           // glob patterns for hidden files in explorer
 	persistMode          string
 	persistModeDirtySecs int
 	tabSessionPath       string
@@ -369,14 +370,14 @@ type Manager struct {
 
 // Template is a configured workspace blueprint. Sessions are created from it.
 type Template struct {
-	Name                string          `json:"name"`
-	Path                string          `json:"path"`
-	TimeoutSecs         int             `json:"timeout_secs"`
-	LSP                 []string        `json:"lsp,omitempty"`
-	VisibleTo           []string        `json:"visible_to,omitempty"`
-	Lock                string          `json:"lock"`
-	LegacyOpenToAnybody bool            `json:"-"`
-	VisibleTabTypes     map[string]bool `json:"visible_tab_types,omitempty"`
+	Name                string                             `json:"name"`
+	Path                string                             `json:"path"`
+	TimeoutSecs         int                                `json:"timeout_secs"`
+	LSP                 []string                           `json:"lsp,omitempty"`
+	VisibleTo           []string                           `json:"visible_to,omitempty"`
+	Lock                string                             `json:"lock"`
+	LegacyOpenToAnybody bool                               `json:"-"`
+	VisibleTabTypes     map[string]config.VisibleTabPolicy `json:"visible_tab_types,omitempty"`
 }
 
 // SessionInfo is a snapshot of a running session for the picker/API.
@@ -541,7 +542,7 @@ func (m *Manager) SetTeacherChecker(fn func(username string) bool) {
 // SetVisibleTabTypes sets the global visible tab types from config. Existing
 // workspaces are updated too (custom workspaces use the global value; template
 // workspaces keep their template-level override).
-func (m *Manager) SetVisibleTabTypes(types map[string]bool) {
+func (m *Manager) SetVisibleTabTypes(types map[string]config.VisibleTabPolicy) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.visibleTabTypes = types

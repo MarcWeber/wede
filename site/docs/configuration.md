@@ -41,6 +41,7 @@ and run `wede` from any subdirectory of it, and it will still be found.
 | `persist_mode_dirty_secs` | `int` | `300` | — | Seconds a changed tab-layout snapshot may remain dirty before it is written; minimum `20`. |
 | `token_link_login` | `string` | `off` | — | Allow file-backed login links: `remove` consumes the token file, `keep` allows reuse, `off` disables this feature. |
 | `rrcontrol` | `string` | `no` | — | Enable rrweb remote access: `no` permits teacher viewing only, `ask` asks the connected page for consent, `yes` permits control, `off` disables the feature. |
+| `visible_tab_types` | `map[string]string` | all user-selectable | — | Per-tab policy: `choose`, `force`, `force-visible`, or `false`. |
 | `teachers` | `string[]` | `[]` | — | Usernames allowed to start a forced-follow “Lead the rest” session. |
 | `workspaces` | `map[string]template` | `{}` | — | Named workspace templates offered in the login workspace picker. |
 | `defaults.workspace_timeout_secs` | `int` | `600` | — | Idle timeout after the last user leaves a session. `0` never expires. |
@@ -57,6 +58,25 @@ and run `wede` from any subdirectory of it, and it will still be found.
 Layered `--configs` files can additionally override users, teachers, templates,
 and defaults. New sessions inherit their template's timeout; a session with any
 connected user never expires.
+
+## `visible_tab_types`
+
+This map controls both whether a tab type's hamburger-menu entry is available
+and, for `force-visible`, whether its tab stays open. It can be set globally or
+overridden per workspace template.
+
+- `choose`: the user can show or hide the menu entry in Settings; the chosen
+  tab can be opened or closed normally.
+- `force`: keep the menu entry available regardless of browser-local Settings;
+  the user can still open or close the tab.
+- `force-visible`: keep the menu entry available and the tab open, overriding
+  saved layout and browser-local hidden state.
+- `false`: disable and hide the tab type, overriding saved layout and local
+  preferences.
+
+Legacy boolean values remain accepted: `true` means `choose`, and `false`
+means disabled. Omitted values default to user-selectable. For example,
+`settings: force-visible` keeps Settings available and open for every user.
 
 ---
 

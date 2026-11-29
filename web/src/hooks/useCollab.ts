@@ -50,6 +50,8 @@ export interface WindowGeo {
 type WindowSub = (win: string, geo: WindowGeo, id: string) => void
 type TerminalsSub = (list: Pick<TerminalSession, 'id' | 'name'>[]) => void
 
+export type VisibleTabPolicy = 'choose' | 'force' | 'force-visible' | 'false'
+
 interface CollabMessage {
   type?: string
   members?: PresenceMember[]
@@ -59,7 +61,7 @@ interface CollabMessage {
   win?: string
   geo?: WindowGeo
   list?: Pick<TerminalSession, 'id' | 'name'>[]
-  visibleTabTypes?: Record<string, boolean>
+  visibleTabTypes?: Record<string, VisibleTabPolicy>
   reason?: string
   data?: unknown  // saved layout from server on connect
 }
@@ -68,7 +70,7 @@ export interface UseCollabResult {
   selfId: string | null
   roster: PresenceMember[]
   presenter: CollabPresenter | null
-  visibleTabTypes: Record<string, boolean> | null
+  visibleTabTypes: Record<string, VisibleTabPolicy> | null
   startLead: () => void
   stopLead: () => void
   setViewing: (file: string | null | undefined, tabId?: number, line?: number, anchorLine?: number, anchorCol?: number, headLine?: number, headCol?: number) => void
@@ -91,13 +93,13 @@ export function useCollab(
   tabViewState?: string | null,
   collabContext?: string | null,
   onKicked?: () => void,
-  onInit?: (data: unknown) => void,
+  onInit?: (data: unknown, visibleTabTypes: Record<string, VisibleTabPolicy> | null) => void,
   onDisconnect?: () => void,
 ): UseCollabResult {
   const [roster, setRoster] = useState<PresenceMember[]>([])
   const [presenter, setPresenter] = useState<CollabPresenter | null>(null)
   const [selfId, setSelfId] = useState<string | null>(null)
-  const [visibleTabTypes, setVisibleTabTypes] = useState<Record<string, boolean> | null>(null)
+  const [visibleTabTypes, setVisibleTabTypes] = useState<Record<string, VisibleTabPolicy> | null>(null)
   const [pointers, setPointers] = useState<Record<string, CollabPointer>>({})
   const [connected, setConnected] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
@@ -151,7 +153,7 @@ export function useCollab(
                 return next
               })
             }
-            initRef.current?.(msg.data)
+            initRef.current?.(msg.data, msg.visibleTabTypes ?? null)
             return
           }
           if (msg.type === 'self' && msg.id) {
@@ -315,7 +317,7 @@ export function useCollab(
                 return next
               })
             }
-            initRef.current?.(msg.data)
+            initRef.current?.(msg.data, msg.visibleTabTypes ?? null)
             return
           }
           if (msg.type === 'self' && msg.id) {

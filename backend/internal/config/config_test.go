@@ -66,6 +66,30 @@ func TestParsePersistMode(t *testing.T) {
 	}
 }
 
+func TestParseVisibleTabPolicies(t *testing.T) {
+	cfg, err := parse([]byte(`{"password":"x","visible_tab_types":{"files":"choose","search":"force","settings":"force-visible","log":"false","git":true,"api":false}}`))
+	if err != nil {
+		t.Fatalf("parse visible tab policies: %v", err)
+	}
+	want := map[string]VisibleTabPolicy{
+		"files": VisibleTabChoose, "search": VisibleTabForce,
+		"settings": VisibleTabForceVisible, "log": VisibleTabDisabled,
+		"git": VisibleTabChoose, "api": VisibleTabDisabled,
+	}
+	for key, value := range want {
+		if got := cfg.VisibleTabTypes[key]; got != value {
+			t.Errorf("visible_tab_types[%q] = %q, want %q", key, got, value)
+		}
+	}
+	yamlConfig, err := parse([]byte("password: x\nvisible_tab_types:\n  settings: force-visible\n"))
+	if err != nil || yamlConfig.VisibleTabTypes["settings"] != VisibleTabForceVisible {
+		t.Fatalf("parse YAML force-visible policy: config=%+v err=%v", yamlConfig, err)
+	}
+	if _, err := parse([]byte(`{"password":"x","visible_tab_types":{"settings":"always"}}`)); err == nil {
+		t.Fatal("expected an unknown tab visibility policy to be rejected")
+	}
+}
+
 func TestParsePersistModeDirtySecs(t *testing.T) {
 	cfg, err := parse([]byte(`{"password":"x","persist_mode_dirty_secs":20}`))
 	if err != nil {
