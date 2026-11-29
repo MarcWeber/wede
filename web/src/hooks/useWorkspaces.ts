@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { workspacesUrl, sessionsUrl } from '../api'
 import { setActiveWorkspaceId as syncActiveWorkspaceId } from '../lib/activeWorkspace'
 import { rememberedTabViewState } from '../lib/sessionNav'
@@ -25,6 +25,27 @@ const TAB_WORKSPACE_KEY = 'wede_active_workspace'
 export interface CustomDirectoryParam {
   path: string
   name: string
+}
+
+export interface WorkspaceLinkTarget {
+  value: string
+  template: string
+  context: string | null
+}
+
+// Workspace links may target an active session ID or use the legacy
+// "template:context" form to request a configured workspace template.
+export function urlWorkspaceTarget(): WorkspaceLinkTarget | null {
+  const value = new URLSearchParams(window.location.search).get(WORKSPACE_QUERY_KEY)?.trim() || ''
+  if (!value || value.startsWith(DIRECTORY_PREFIX)) return null
+  const separator = value.indexOf(':')
+  const template = separator < 0 ? value : value.slice(0, separator)
+  if (!template) return null
+  return {
+    value,
+    template,
+    context: separator < 0 ? null : value.slice(separator + 1),
+  }
 }
 
 // urlCustomDirectory reads ?workspace=directory:<path>&name=<name>. The
@@ -89,12 +110,16 @@ function savedSessionId(): string | null {
 // useWorkspaces manages active sessions and configured templates. After login,
 // if there is exactly one active session it is selected automatically; with
 // several, App shows the in-card workspace picker instead of guessing.
-export function useWorkspaces(token: string | null | undefined, authFetch: AuthFetch) {
+export function useWorkspaces(token: string | null | undefined, authFetch: AuthFetch, showChooserOnNextLoad = false) {
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
   const [templates, setTemplates] = useState<WorkspaceTemplate[]>([])
   const [activeWorkspaceId, setActiveWorkspaceIdState] = useState<string | null>(savedSessionId)
   const [loading, setLoading] = useState(!!token)
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
+  const showChooserRef = useRef(false)
+  const previousShowChooser = useRef(false)
+  if (showChooserOnNextLoad && !previousShowChooser.current) showChooserRef.current = true
+  previousShowChooser.current = showChooserOnNextLoad
 
   syncActiveWorkspaceId(activeWorkspaceId)
 
@@ -108,6 +133,11 @@ export function useWorkspaces(token: string | null | undefined, authFetch: AuthF
   }, [])
 
   const choose = useCallback((list: WorkspaceSummary[]) => {
+    if (showChooserRef.current) {
+      showChooserRef.current = false
+      setActiveWorkspaceId(null)
+      return
+    }
     setActiveWorkspaceIdState((prev) => {
       // A directory selector owns the initial choice; App creates or focuses
       // that workspace after the list is ready.
@@ -118,7 +148,7 @@ export function useWorkspaces(token: string | null | undefined, authFetch: AuthF
       if (list.length === 1) return list[0].id
       return null
     })
-  }, [])
+  }, [setActiveWorkspaceId])
 
   const refresh = useCallback(async () => {
     if (!token) {

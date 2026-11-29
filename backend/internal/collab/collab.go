@@ -49,7 +49,7 @@ const (
 
 // TabSessionGetter fetches the saved layout for a user's tab view state.
 // It returns nil if no saved state exists.
-type TabSessionGetter func(sessionKey, username string) []byte
+type TabSessionGetter func(context, dir, username string) []byte
 
 // Handler upgrades collaboration WebSockets for a single room's presence hub.
 type Handler struct {
@@ -124,10 +124,8 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	// Include saved layout for existing sessions; null for new sessions.
 	if h.tabSession != nil && tabViewState != "" {
-		workspaceID := r.PathValue("id")
 		dir := strings.TrimSpace(r.URL.Query().Get("dir"))
-		sessionKey := tabStateKey(workspaceID, collabContext, dir)
-		data := h.tabSession(sessionKey, tabViewState)
+		data := h.tabSession(collabContext, dir, tabViewState)
 		initPacket["data"] = json.RawMessage(data)
 	}
 

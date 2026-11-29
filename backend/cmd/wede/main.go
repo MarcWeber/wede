@@ -159,6 +159,11 @@ func main() {
 	// as the default workspace so the solo-user case works with zero setup; additional
 	// projects can be opened as further workspaces via /api/workspaces.
 	wsMgr := workspace.NewManager(cfg.FrameAncestors, cfg.WorkspaceRoot)
+	if home, err := os.UserHomeDir(); err != nil {
+		log.Printf("tab session persistence: could not determine home directory: %v", err)
+	} else if err := wsMgr.SetTabSessionPath(filepath.Join(home, ".wede", "tab-sessions.json")); err != nil {
+		log.Printf("tab session persistence: %v", err)
+	}
 
 	authHandler := auth.NewWithSessionTTL(cfg.Password, cfg.SessionTimeout())
 	rrControl, err := rrcontrol.New(rrcontrol.Options{
@@ -192,6 +197,12 @@ func main() {
 		wsMgr.SetFileHidePatterns(c.FileHidePatterns)
 		wsMgr.SetAllowCustomDirectory(c.WorkspaceAllowCustomDirectory)
 		wsMgr.SetTemplates(templatesFrom(c, rootFolder.Current()))
+		if err := wsMgr.SetPersistMode(c.PersistMode); err != nil {
+			log.Printf("persist_mode config reload: %v", err)
+		}
+		if err := wsMgr.SetPersistModeDirtySecs(c.PersistModeDirtySecs); err != nil {
+			log.Printf("persist_mode_dirty_secs config reload: %v", err)
+		}
 		collab.SetDebug(c.Debug)
 		if c.Debug {
 			presence.SetDebugFn(log.Printf)
@@ -534,6 +545,9 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 		<-sig
+		if err := wsMgr.FlushTabSessions(); err != nil {
+			log.Printf("tab session persistence shutdown flush: %v", err)
+		}
 		if tunnelMgr != nil {
 			tunnelMgr.Close()
 		}

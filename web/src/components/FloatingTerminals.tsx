@@ -96,13 +96,14 @@ function FloatingWindow({ geo, title, focused, onFocus, onMove, onResize, onClos
 interface FloatingTerminalsProps {
   token: string | null | undefined
   workspaceId: string | null | undefined
+  collabContext?: string | null
   term: ReturnType<typeof useTerminals>
   onDock: () => void
   sendWindow?: (win: string, geo: WindowGeo) => void
   onWindow?: (cb: (win: string, geo: WindowGeo, id: string) => void) => () => void
 }
 
-export default function FloatingTerminals({ token, workspaceId, term, onDock, sendWindow, onWindow }: FloatingTerminalsProps) {
+export default function FloatingTerminals({ token, workspaceId, collabContext, term, onDock, sendWindow, onWindow }: FloatingTerminalsProps) {
   const { terminalTheme } = useTheme()
   const { terminals, addTerminal, closeTerminal, clearInitial, renameTerminal, autoNameTerminal, termRefs } = term
   const [geos, setGeos] = useState<Record<number, Geo>>({})
@@ -169,7 +170,7 @@ export default function FloatingTerminals({ token, workspaceId, term, onDock, se
             onClose={() => closeTerminal(t.id)} onRename={(name) => renameTerminal(t.id, name)}>
             <Terminal
               ref={(r) => { if (r) termRefs.current[t.id] = r; else delete termRefs.current[t.id] }}
-              token={token} workspaceId={workspaceId} sessionId={`term-${t.id}`} visible terminalTheme={terminalTheme}
+              token={token} workspaceId={workspaceId} collabContext={collabContext} sessionId={`term-${t.id}`} visible terminalTheme={terminalTheme}
               initialCommand={t.initial} onInitialRun={() => clearInitial?.(t.id)}
               onTitle={(title) => autoNameTerminal(t.id, title)} />
           </FloatingWindow>

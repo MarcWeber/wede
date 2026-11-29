@@ -319,28 +319,16 @@ export interface SelectableGroupProps {
 export function SelectableGroup({ children, className = '', style, selectedCount = 0, showMenuSelectMode = true, onCancelSelection, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, onBackgroundPointerDown, dropMode, dropActive = false, mode: controlledMode, onModeChange }: SelectableGroupProps) {
   const [innerMode, setInnerMode] = useState<SelectMode>('normal')
   const mode = controlledMode ?? innerMode
-  const [cancelPos, setCancelPos] = useState<{ top: number; right: number } | null>(null)
   const groupRef = useRef<HTMLDivElement>(null)
   const prevCount = useRef(selectedCount)
   const onCancelRef = useRef(onCancelSelection)
 
   useEffect(() => { onCancelRef.current = onCancelSelection }, [onCancelSelection])
 
-  const updateCancelPos = useCallback(() => {
-    const el = groupRef.current
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    setCancelPos({
-      top: Math.max(4, r.top + 4),
-      right: Math.max(4, window.innerWidth - r.right + 4),
-    })
-  }, [])
-
   const enterMode = useCallback((next: SelectMode) => {
-    if (next === 'selecting') updateCancelPos()
     if (controlledMode === undefined) setInnerMode(next)
     onModeChange?.(next)
-  }, [controlledMode, updateCancelPos, onModeChange])
+  }, [controlledMode, onModeChange])
 
   const cancelSelection = useCallback(() => {
     onCancelRef.current?.()
@@ -369,7 +357,6 @@ export function SelectableGroup({ children, className = '', style, selectedCount
     const outside = (target: EventTarget | null) => {
       const el = target instanceof Element ? target : null
       if (!el) return false
-      if (el.closest('[data-selection-cancel]')) return false
       const item = el.closest('[data-selectable-item]')
       return !(item && groupRef.current?.contains(item))
     }
@@ -407,16 +394,6 @@ export function SelectableGroup({ children, className = '', style, selectedCount
     }
   }, [mode, cancelSelection])
 
-  useEffect(() => {
-    if (mode !== 'selecting') return
-    window.addEventListener('resize', updateCancelPos)
-    window.addEventListener('scroll', updateCancelPos, true)
-    return () => {
-      window.removeEventListener('resize', updateCancelPos)
-      window.removeEventListener('scroll', updateCancelPos, true)
-    }
-  }, [mode, updateCancelPos])
-
   const value = useMemo(() => ({ mode, setMode: enterMode, showMenuSelectMode, selectedCount }), [mode, enterMode, showMenuSelectMode, selectedCount])
 
   return (
@@ -437,23 +414,6 @@ export function SelectableGroup({ children, className = '', style, selectedCount
         style={style}
       >
         {children}
-        {mode === 'selecting' && cancelPos && (
-          <button
-            type="button"
-            aria-label="Cancel selection"
-            title="Cancel selection"
-            data-selection-cancel
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              cancelSelection()
-            }}
-            className="fixed z-[60] px-1.5 h-6 rounded-md border border-border bg-bg-elevated text-[10px] font-mono font-bold text-text-secondary shadow-lg hover:text-text-primary hover:bg-bg-hover active:bg-bg-active"
-            style={{ top: cancelPos.top, right: cancelPos.right }}
-          >
-            [x]
-          </button>
-        )}
       </div>
     </SelectModeContext.Provider>
   )

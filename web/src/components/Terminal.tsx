@@ -16,6 +16,7 @@ interface TerminalProps {
   token: string | null | undefined
   workspaceId: string | null | undefined
   sessionId?: string
+  collabContext?: string | null
   visible: boolean
   terminalTheme?: ITheme
   initialCommand?: string
@@ -57,7 +58,7 @@ function describeTarget(target: EventTarget | null): string {
   return `${target.tagName.toLowerCase()}${id}${cls}`
 }
 
-export default forwardRef<TerminalHandle, TerminalProps>(function Terminal({ token, workspaceId, sessionId, visible, terminalTheme, initialCommand, onInitialRun, onTitle, onKeyboardChange }, ref) {
+export default forwardRef<TerminalHandle, TerminalProps>(function Terminal({ token, workspaceId, sessionId, collabContext, visible, terminalTheme, initialCommand, onInitialRun, onTitle, onKeyboardChange }, ref) {
   // Settings come from localStorage, written by the toolbar's = menu. The
   // toolbar also fires a same-tab custom event (the `storage` event only fires
   // in other tabs), so no polling is needed.
@@ -268,8 +269,10 @@ export default forwardRef<TerminalHandle, TerminalProps>(function Terminal({ tok
         return
       }
       const path = `${base}/api/workspaces/${encodeURIComponent(workspaceId)}/terminal`
+      const query = new URLSearchParams({ session: sid })
+      if (collabContext?.trim()) query.set('context', collabContext)
       const ws = new WebSocket(
-        `${protocol}//${host}${path}?session=${encodeURIComponent(sid)}`,
+        `${protocol}//${host}${path}?${query.toString()}`,
         [`auth.${token}`]
       )
       ws.binaryType = 'arraybuffer'
@@ -359,7 +362,7 @@ export default forwardRef<TerminalHandle, TerminalProps>(function Terminal({ tok
       wsRef.current = null
       fitRef.current = null
     }
-  }, [token, sessionId, workspaceId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [token, sessionId, workspaceId, collabContext]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Update theme dynamically
   useEffect(() => {

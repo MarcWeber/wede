@@ -1,13 +1,18 @@
 package terminal
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,15 +44,17 @@ func (sub *subscriber) write(msgType int, data []byte) error {
 // session holds a persistent pty shared by all subscribers in a room. The pty
 // survives websocket reconnects and is fanned out to every connected subscriber.
 type session struct {
-	id     string
-	ptmx   *os.File
-	cmd    *exec.Cmd
-	mu     sync.Mutex               // guards subs + closed
-	subs   map[*subscriber]struct{} // all connected viewers (shared terminal)
-	pmu    sync.Mutex               // serializes input writes to the pty
-	buf    *ringBuffer              // scrollback buffer for replay on (re)connect
-	done   chan struct{}
-	closed bool
+	id      string
+	key     string
+	muxName string
+	ptmx    *os.File
+	cmd     *exec.Cmd
+	mu      sync.Mutex               // guards subs + closed
+	subs    map[*subscriber]struct{} // all connected viewers (shared terminal)
+	pmu     sync.Mutex               // serializes input writes to the pty
+	buf     *ringBuffer              // scrollback buffer for replay on (re)connect
+	done    chan struct{}
+	closed  bool
 }
 
 // addSub registers a websocket as a subscriber and returns its handle.
@@ -186,21 +193,31 @@ func checkOrigin(r *http.Request, allowedOrigins map[string]struct{}) bool {
 }
 
 type Handler struct {
-	ws        WorkspaceProvider
-	mu        sync.Mutex
-	sessions  map[string]*session
-	upgrader  websocket.Upgrader
-	termNextId int // sequential counter for terminal IDs (1-based)
+	ws          WorkspaceProvider
+	workspace   string
+	persistMode string
+	driver      *multiplexerDriver
+	mu          sync.Mutex
+	sessions    map[string]*session
+	upgrader    websocket.Upgrader
+	termNextId  int // sequential counter for terminal IDs (1-based)
 }
 
 // New creates a terminal handler.  allowedOrigins is the space-separated list
 // from the frame_ancestors config (e.g. "https://vulos.org").  When empty,
 // only same-origin WebSocket upgrades are allowed.
 func New(ws WorkspaceProvider, allowedOrigins string) *Handler {
+	return NewWithOptions(ws, allowedOrigins, Options{})
+}
+
+func NewWithOptions(ws WorkspaceProvider, allowedOrigins string, options Options) *Handler {
 	allowed := parseOrigins(allowedOrigins)
 	h := &Handler{
-		ws:       ws,
-		sessions: make(map[string]*session),
+		ws:          ws,
+		workspace:   options.Workspace,
+		persistMode: options.PersistMode,
+		driver:      newMultiplexerDriver(options.PersistMode),
+		sessions:    make(map[string]*session),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
 				return checkOrigin(r, allowed)
@@ -210,18 +227,50 @@ func New(ws WorkspaceProvider, allowedOrigins string) *Handler {
 	// Kill all terminal sessions when workspace changes so new ones open in the new directory
 	ws.OnChange(func(string) {
 		h.mu.Lock()
-		for id, s := range h.sessions {
+		for key, s := range h.sessions {
 			s.mu.Lock()
 			s.closeConns()
-			s.ptmx.Close()
-			s.cmd.Process.Kill()
+			if s.ptmx != nil {
+				s.ptmx.Close()
+			}
+			if s.cmd != nil && s.cmd.Process != nil {
+				_ = s.cmd.Process.Kill()
+			}
 			s.closed = true
 			s.mu.Unlock()
-			delete(h.sessions, id)
+			delete(h.sessions, key)
 		}
 		h.mu.Unlock()
 	})
 	return h
+}
+
+func (h *Handler) SetPersistMode(mode string) {
+	h.mu.Lock()
+	if mode == "" {
+		mode = "none"
+	}
+	if h.persistMode == mode {
+		h.mu.Unlock()
+		return
+	}
+	for key, s := range h.sessions {
+		s.mu.Lock()
+		s.closeConns()
+		if s.ptmx != nil {
+			_ = s.ptmx.Close()
+		}
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Process.Kill()
+		}
+		s.closed = true
+		s.mu.Unlock()
+		delete(h.sessions, key)
+	}
+	h.termNextId = 0
+	h.persistMode = mode
+	h.driver = newMultiplexerDriver(mode)
+	h.mu.Unlock()
 }
 
 // Close terminates every terminal session owned by this handler — closing the
@@ -230,7 +279,7 @@ func New(ws WorkspaceProvider, allowedOrigins string) *Handler {
 func (h *Handler) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for id, s := range h.sessions {
+	for key, s := range h.sessions {
 		s.mu.Lock()
 		s.closeConns()
 		if s.ptmx != nil {
@@ -241,15 +290,65 @@ func (h *Handler) Close() {
 		}
 		s.closed = true
 		s.mu.Unlock()
-		delete(h.sessions, id)
+		delete(h.sessions, key)
 	}
 }
 
-func (h *Handler) getOrCreateSession(id string) (*session, bool, error) {
+func (h *Handler) sessionIdentity(id, context, dir string) (string, string, string) {
+	if h.driver == nil {
+		return id, "", ""
+	}
+	root := terminalDirectory(h.ws.Current(), dir)
+	prefix := multiplexerSessionPrefix(h.persistMode, h.workspace, context, root, "")
+	suffix := strings.TrimPrefix(id, "term-")
+	if suffix == "" || suffix == id || strings.Trim(suffix, "0123456789") != "" {
+		hash := sha256.Sum256([]byte(id))
+		suffix = "id-" + hex.EncodeToString(hash[:4])
+	}
+	name := prefix + suffix
+	return name, name, prefix
+}
+
+func parseTerminalID(id string) (int, bool) {
+	if !strings.HasPrefix(id, "term-") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "term-"))
+	return n, err == nil && n > 0
+}
+
+func terminalDirectory(root, requested string) string {
+	if root == "" {
+		root, _ = os.UserHomeDir()
+	}
+	if requested == "" || filepath.IsAbs(requested) {
+		return root
+	}
+	candidate := filepath.Clean(filepath.Join(root, requested))
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return root
+	}
+	info, err := os.Stat(candidate)
+	if err != nil || !info.IsDir() {
+		return root
+	}
+	return candidate
+}
+
+func (h *Handler) getOrCreateSession(id string, scope ...string) (*session, bool, error) {
+	context, requestedDir := "", ""
+	if len(scope) > 0 {
+		context = scope[0]
+	}
+	if len(scope) > 1 {
+		requestedDir = scope[1]
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if s, ok := h.sessions[id]; ok && !s.closed {
+	key, muxName, _ := h.sessionIdentity(id, context, requestedDir)
+	if s, ok := h.sessions[key]; ok && !s.closed {
 		log.Printf("[terminal] reattaching to existing session %q (buf=%d bytes)", id, len(s.buf.data))
 		return s, true, nil
 	}
@@ -264,15 +363,18 @@ func (h *Handler) getOrCreateSession(id string) (*session, bool, error) {
 		}
 	}
 
-	dir := h.ws.Current()
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = home
+	dir := terminalDirectory(h.ws.Current(), requestedDir)
+	var cmd *exec.Cmd
+	if h.driver != nil {
+		cmd = h.driver.command(muxName, dir)
+	} else {
+		cmd = exec.Command(shell, "-l")
+		cmd.Dir = dir
 	}
-
-	cmd := exec.Command(shell, "-l")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
@@ -284,14 +386,16 @@ func (h *Handler) getOrCreateSession(id string) (*session, bool, error) {
 	pty.Setsize(ptmx, &pty.Winsize{Rows: 24, Cols: 80}) //nolint:errcheck
 
 	s := &session{
-		id:   id,
-		ptmx: ptmx,
-		cmd:  cmd,
-		subs: make(map[*subscriber]struct{}),
-		buf:  newRingBuffer(64 * 1024), // 64KB scrollback
-		done: make(chan struct{}),
+		id:      id,
+		key:     key,
+		muxName: muxName,
+		ptmx:    ptmx,
+		cmd:     cmd,
+		subs:    make(map[*subscriber]struct{}),
+		buf:     newRingBuffer(64 * 1024), // 64KB scrollback
+		done:    make(chan struct{}),
 	}
-	h.sessions[id] = s
+	h.sessions[key] = s
 
 	// pty reader goroutine — reads from the pty and fans output out to every
 	// connected subscriber (shared terminal), buffering for late-joiner replay.
@@ -306,7 +410,7 @@ func (h *Handler) getOrCreateSession(id string) (*session, bool, error) {
 				s.mu.Unlock()
 				close(s.done)
 				h.mu.Lock()
-				delete(h.sessions, id)
+				delete(h.sessions, key)
 				h.mu.Unlock()
 				return
 			}
@@ -325,11 +429,25 @@ func (h *Handler) getOrCreateSession(id string) (*session, bool, error) {
 // user closing the tab doesn't kill the PTY that others are using. Returns
 // "closed" when the PTY was actually killed, "detached" when the request was
 // demoted, or "not-found".
-func (h *Handler) CloseSession(id string) string {
+func (h *Handler) CloseSession(id string, scope ...string) string {
+	context, dir := "", ""
+	if len(scope) > 0 {
+		context = scope[0]
+	}
+	if len(scope) > 1 {
+		dir = scope[1]
+	}
 	h.mu.Lock()
-	s, ok := h.sessions[id]
+	key, muxName, _ := h.sessionIdentity(id, context, dir)
+	s, ok := h.sessions[key]
 	if !ok || s.closed {
+		driver := h.driver
 		h.mu.Unlock()
+		if driver != nil && muxName != "" {
+			if err := driver.kill(muxName); err == nil {
+				return "closed"
+			}
+		}
 		return "not-found"
 	}
 	s.mu.Lock()
@@ -348,9 +466,12 @@ func (h *Handler) CloseSession(id string) string {
 	if s.cmd != nil && s.cmd.Process != nil {
 		s.cmd.Process.Kill() //nolint:errcheck
 	}
+	if h.driver != nil && s.muxName != "" {
+		_ = h.driver.kill(s.muxName)
+	}
 	s.closed = true
 	s.mu.Unlock()
-	delete(h.sessions, id)
+	delete(h.sessions, key)
 	h.mu.Unlock()
 	return "closed"
 }
@@ -364,12 +485,15 @@ func (h *Handler) HandleClose(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	if id == "" {
 		body, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(body, &struct {
+		var payload struct {
 			ID string `json:"id"`
-		}{ID: id})
+		}
+		if json.Unmarshal(body, &payload) == nil {
+			id = payload.ID
+		}
 	}
 	sessionKey := "term-" + id
-	outcome := h.CloseSession(sessionKey)
+	outcome := h.CloseSession(sessionKey, r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "result": outcome})
 }
@@ -379,23 +503,39 @@ func (h *Handler) HandleClose(w http.ResponseWriter, r *http.Request) {
 // same ID. Before incrementing, it scans existing sessions to ensure the counter
 // is at least as high as any existing session ID (handles server restarts).
 // The returned ID is used as the PTY session key "term-<id>".
-func (h *Handler) NextTermID() int {
+func (h *Handler) NextTermID(scope ...string) int {
+	context, dir := "", ""
+	if len(scope) > 0 {
+		context = scope[0]
+	}
+	if len(scope) > 1 {
+		dir = scope[1]
+	}
 	h.mu.Lock()
 	// Scan existing sessions to find the max ID — this ensures the counter
 	// never goes backward after a server restart.
 	maxId := h.termNextId
-	for id := range h.sessions {
-		// id is "term-N"
-		if strings.HasPrefix(id, "term-") {
-			n := 0
-			for _, c := range id[5:] {
-				if c >= '0' && c <= '9' {
-					n = n*10 + int(c-'0')
+	prefix := ""
+	if h.driver != nil {
+		prefix = multiplexerSessionPrefix(h.persistMode, h.workspace, context, h.ws.Current(), dir)
+	}
+	for _, s := range h.sessions {
+		if prefix != "" && !strings.HasPrefix(s.key, prefix) {
+			continue
+		}
+		if n, ok := parseTerminalID(s.id); ok && n > maxId {
+			maxId = n
+		}
+	}
+	if h.driver != nil {
+		if names, err := h.driver.list(prefix); err == nil {
+			for _, name := range names {
+				if n, ok := terminalSuffix(name, prefix); ok && n > maxId {
+					maxId = n
 				}
 			}
-			if n > maxId {
-				maxId = n
-			}
+		} else {
+			log.Printf("[terminal] could not list %s sessions: %v", h.persistMode, err)
 		}
 	}
 	h.termNextId = maxId + 1
@@ -407,21 +547,50 @@ func (h *Handler) NextTermID() int {
 // HandleNextTermID serves GET /terminal/next-id — returns the next sequential
 // terminal ID so the frontend can create a new terminal tab with a unique key.
 func (h *Handler) HandleNextTermID(w http.ResponseWriter, r *http.Request) {
-	id := h.NextTermID()
+	id := h.NextTermID(r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"id": id})
 }
 
 // ListSessions returns active session IDs via HTTP.
 func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) {
+	context, dir := r.URL.Query().Get("context"), r.URL.Query().Get("dir")
 	h.mu.Lock()
 	ids := make([]string, 0, len(h.sessions))
-	for id, s := range h.sessions {
+	prefix := ""
+	if h.driver != nil {
+		prefix = multiplexerSessionPrefix(h.persistMode, h.workspace, context, h.ws.Current(), dir)
+	}
+	for _, s := range h.sessions {
+		if prefix != "" && !strings.HasPrefix(s.key, prefix) {
+			continue
+		}
 		if !s.closed {
-			ids = append(ids, id)
+			ids = append(ids, s.id)
 		}
 	}
+	driver := h.driver
 	h.mu.Unlock()
+	if driver != nil {
+		if names, err := driver.list(prefix); err == nil {
+			seen := make(map[string]bool, len(ids))
+			for _, id := range ids {
+				seen[id] = true
+			}
+			for _, name := range names {
+				if n, ok := terminalSuffix(name, prefix); ok {
+					id := "term-" + strconv.Itoa(n)
+					if !seen[id] {
+						ids = append(ids, id)
+						seen[id] = true
+					}
+				}
+			}
+		} else {
+			log.Printf("[terminal] could not list %s sessions: %v", driver.mode, err)
+		}
+	}
+	sort.Strings(ids)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"sessions": ids})
@@ -461,7 +630,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("[terminal] ws connect: session=%q", sessionID)
-	s, reconnected, err := h.getOrCreateSession(sessionID)
+	s, reconnected, err := h.getOrCreateSession(sessionID, r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
 	if err != nil {
 		log.Println("pty start error:", err)
 		conn.WriteMessage(websocket.TextMessage, []byte("Error starting terminal: "+err.Error()))

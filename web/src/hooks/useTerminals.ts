@@ -12,6 +12,12 @@ type TerminalsList = Pick<TerminalSession, 'id' | 'name'>[]
 export interface UseTerminalsSync {
   sendTerminals?: (list: TerminalsList) => void
   onTerminals?: (cb: (list: TerminalsList) => void) => () => void
+  collabContext?: string | null
+}
+
+function terminalUrl(workspaceId: string, path: string, collabContext?: string | null): string {
+  const url = workspaceUrl(workspaceId, path)
+  return collabContext?.trim() ? `${url}${url.includes('?') ? '&' : '?'}context=${encodeURIComponent(collabContext)}` : url
 }
 
 function loadTerminals(): TerminalSession[] | null {
@@ -45,7 +51,7 @@ function termName(id: number): string {
 }
 
 export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceId: string | null | undefined, sync: UseTerminalsSync = {}) {
-  const { sendTerminals, onTerminals } = sync
+  const { sendTerminals, onTerminals, collabContext } = sync
   const [terminals, setTerminals] = useState<TerminalSession[]>(() => {
     const saved = loadTerminals()
     if (saved) return saved
@@ -62,7 +68,7 @@ export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceI
     // Don't default to 1 — that creates a phantom "Term 01" expectation.
     return loaded?.[0]?.id ?? 0
   })
-  const reconciledRef = useRef(false)
+  const reconciledScopeRef = useRef<string | null>(null)
   const applyingRemoteRef = useRef(false)
   const termRefs = useRef<Record<number, TerminalHandle>>({})
   // Track the most recently added terminal ID to avoid a race where the
@@ -121,11 +127,14 @@ export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceI
   // The server is the source of truth: import any server session not already
   // in the local list, and remove local tabs whose PTY no longer exists.
   useEffect(() => {
-    if (reconciledRef.current || !authFetch || !workspaceId) return
-    reconciledRef.current = true
-    authFetch(workspaceUrl(workspaceId, '/terminal/sessions'))
+    if (!authFetch || !workspaceId) return
+    const scope = `${workspaceId}\u0000${collabContext || ''}`
+    if (reconciledScopeRef.current === scope) return
+    reconciledScopeRef.current = scope
+    authFetch(terminalUrl(workspaceId, '/terminal/sessions', collabContext))
       .then((res) => res.json())
       .then((data: { sessions?: string[] }) => {
+        if (reconciledScopeRef.current !== scope) return
         const serverSessions = data.sessions || []
         const serverIds = new Set(serverSessions)
         setTerminals((prev) => {
@@ -187,7 +196,7 @@ export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceI
       .catch(() => {
         // Server unreachable — keep whatever is in the local list.
       })
-  }, [authFetch, workspaceId])
+  }, [authFetch, workspaceId, collabContext])
 
   useEffect(() => {
     try {
@@ -211,7 +220,7 @@ export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceI
     let id: number
     if (authFetch && workspaceId) {
       try {
-        const res = await authFetch(workspaceUrl(workspaceId, '/terminal/next-id'))
+        const res = await authFetch(terminalUrl(workspaceId, '/terminal/next-id', collabContext))
         const data = await res.json()
         id = data.id
       } catch {
@@ -227,7 +236,7 @@ export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceI
     setActiveId(id)
     addingRef.current = false
     return id
-  }, [authFetch, workspaceId])
+  }, [authFetch, workspaceId, collabContext])
 
   // clearInitial drops a terminal's one-shot command so it can't re-run on a
   // tab-switch remount within the session.
@@ -255,9 +264,9 @@ export function useTerminals(authFetch: AuthFetch | null | undefined, workspaceI
   // closing the tab doesn't kill the shared shell out from under them.
   const killPty = useCallback((id: number) => {
     if (!authFetch || !workspaceId) return
-    authFetch(workspaceUrl(workspaceId, `/terminal/close?id=${id}`), { method: 'POST' })
+    authFetch(terminalUrl(workspaceId, `/terminal/close?id=${id}`, collabContext), { method: 'POST' })
       .catch(() => { /* server already gone, or last-viewer demotion */ })
-  }, [authFetch, workspaceId])
+  }, [authFetch, workspaceId, collabContext])
 
   // closeTerminal hides the tab locally and asks the server to kill the PTY.
   // preventHide is a per-user lock (part of the tab_view_state dump);

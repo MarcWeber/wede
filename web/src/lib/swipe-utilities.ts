@@ -43,10 +43,10 @@ export const TAB_DRAG_THRESHOLD = 3 * D
 const toD2 = (p: Point2D): D2 => [p.x, p.y]
 const fromD2 = (p: D2): Point2D => ({ x: p[0], y: p[1] })
 
-// A strip gesture is a horizontal scroll when its vertical deviation stays
-// small relative to the horizontal travel.
-export function is_x_scroll(dx: number, dy: number, yAccuracy = SWIPE_Y_ACCURACY): boolean {
-  return Math.abs(dy) - Math.abs(dx) / 40 < yAccuracy
+// A strip gesture is a horizontal scroll only while its vertical deviation
+// remains within a fixed tolerance; longer horizontal movement must not loosen it.
+export function is_x_scroll(_dx: number, dy: number, yAccuracy = SWIPE_Y_ACCURACY): boolean {
+  return Math.abs(dy) < yAccuracy
 }
 
 // Mobile overlay translation: point toward the centre of the screen. When the

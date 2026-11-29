@@ -284,7 +284,7 @@ export function useAuth() {
     return data.session.id
   }, [])
 
-  const logout = useCallback(() => {
+  const clearLocalSession = useCallback(() => {
     const t = guest ? readGuestValue('wede_guest_token') : readAuthValue('wede_token')
     if (guest) clearGuestValues()
     else clearAuthValues()
@@ -294,14 +294,27 @@ export function useAuth() {
     setRole('')
     setTeacher(false)
     setGuest(false)
-    if (t) {
-      // Revoke the token server-side (fire-and-forget; ignore network errors)
-      fetch(`${apiBase()}/auth/logout`, {
-        method: 'DELETE',
-        headers: { Authorization: t },
-      }).catch(() => {})
-    }
+    return t
   }, [guest])
+
+  const revokeSession = useCallback(async (t: string | null) => {
+    if (t) {
+      try {
+        await fetch(`${apiBase()}/auth/logout`, {
+          method: 'DELETE',
+          headers: { Authorization: t },
+        })
+      } catch { /* ignore network errors */ }
+    }
+  }, [])
+
+  const logout = useCallback(() => {
+    void revokeSession(clearLocalSession())
+  }, [clearLocalSession, revokeSession])
+
+  const logoutAndWait = useCallback(async () => {
+    await revokeSession(clearLocalSession())
+  }, [clearLocalSession, revokeSession])
 
   const authFetch: AuthFetch = useCallback(async (url, options = {}) => {
     // String(token) matches fetch's own implicit coercion of a null header
@@ -328,5 +341,5 @@ export function useAuth() {
     } catch { /* ignore */ }
   }, [guest])
 
-  return { token, username, role, teacher, guest, debug, login, loginWithToken, loginAnonymous, logout, redeem, error, locked, remaining, authFetch, updateUsername }
+  return { token, username, role, teacher, guest, debug, login, loginWithToken, loginAnonymous, logout, logoutAndWait, redeem, error, locked, remaining, authFetch, updateUsername }
 }

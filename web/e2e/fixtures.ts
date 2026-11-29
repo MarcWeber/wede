@@ -73,6 +73,8 @@ export const FILE_CONTENT: Record<string, string> = {
   'README.md': '# demo\n\nHello from the wede E2E backend.\n',
   'main.go': 'package main\n\nfunc main() {\n\tprintln("hi")\n}\n',
   'src/app.js': 'export const answer = 42\n',
+  'src/components/Button.tsx': 'export function Button() { return null }\n',
+  'src/components/deep/Icon.tsx': 'export function Icon() { return null }\n',
   'long.txt': LONG_CONTENT,
 }
 

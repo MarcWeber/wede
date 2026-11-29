@@ -204,9 +204,10 @@ one whose published digest matched.
 
 ## Configuration
 
-wede reads a single `wede.config.yaml`. It searches, in order: the working
-directory and its parents, `~/.config/wede/`, then next to the binary. A
-`password` is required; everything else has a safe default.
+wede reads `wede.config.yaml` from the working directory (or its parents),
+`~/.config/wede/`, or next to the binary, in that order. A `password` is
+required; everything else has a safe default. For split configuration or
+overrides, use the repeatable `--configs` flag:
 
 ```json
 {
@@ -227,6 +228,31 @@ directory and its parents, `~/.config/wede/`, then next to the binary. A
 
 The config file holds your password and is gitignored by default — never commit
 it. Start from [`wede.config.example.yaml`](wede.config.example.yaml).
+
+### Layered config and overrides
+Each `--configs` value has the form `keys:mode:source`. Layers are applied in
+the order given, and later layers override earlier ones. When using `--configs`,
+wede does **not** also load the discovered `wede.config.yaml`; include a base
+file explicitly if you want one:
+
+```sh
+./wede \
+  --configs all:cached:/etc/wede/base.yaml \
+  --configs users:hot:/etc/wede/users.yaml \
+  --configs workspaces,defaults:hot:/etc/wede/workspaces.yaml
+```
+
+`keys` selects `all`, `users`, `teachers`, `workspaces`, `defaults`, or
+`rrcontrol`. `cached` files are read at startup and require a restart after
+changes; `hot` files are checked every second and reload supported settings
+without restarting. Maps such as `users` and `workspaces` merge by entry,
+while lists such as `teachers` replace the earlier list. Some settings, including
+the listen address, port, frame policy, and workspace root, still require a
+restart. The `--port`/`-p` flag overrides the configured port, and
+`WEDE_WORKSPACE_ROOT` overrides `workspace_root`.
+
+See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for all keys, layer merge
+rules, and reload behavior.
 
 ### Remote access
 

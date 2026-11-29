@@ -612,7 +612,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
 
   // Terminal sessions — shared between the docked panel and the floating windows,
   // and synced across collaborators (list + window positions).
-  const terminalsApi = useTerminals(authFetch, workspaceId, { sendTerminals, onTerminals })
+  const terminalsApi = useTerminals(authFetch, workspaceId, { sendTerminals, onTerminals, collabContext })
 
   // ── Unified flat tabs ──
   // Every open thing is a sibling tab in one container: the explorer, search,
@@ -3074,7 +3074,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         if (role === 'viewer') return <div className="h-full flex items-center justify-center text-[12px] text-text-muted">Terminals are disabled for viewers.</div>
         return (
           <div className={termFullscreen ? 'fixed inset-0 z-50 bg-bg-primary' : 'h-full'}>
-            <TerminalPanel key={`${terminalKey}-${e.termId}`} token={token} workspaceId={workspaceId} term={terminalsApi} visible onlyId={e.termId}
+            <TerminalPanel key={`${terminalKey}-${e.termId}`} token={token} workspaceId={workspaceId} collabContext={collabContext} term={terminalsApi} visible onlyId={e.termId}
               isFullscreen={termFullscreen} onToggleFullscreen={() => setTermFullscreen(!termFullscreen)}
               onPopOut={floatTerminal} />
           </div>
@@ -3653,7 +3653,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
             )
           })}
           {floatingTerminals && role !== 'viewer' && (
-            <FloatingTerminals token={token} workspaceId={workspaceId} term={terminalsApi} onDock={dockTerminal}
+            <FloatingTerminals token={token} workspaceId={workspaceId} collabContext={collabContext} term={terminalsApi} onDock={dockTerminal}
               sendWindow={sendWindow} onWindow={onWindow} />
           )}
 

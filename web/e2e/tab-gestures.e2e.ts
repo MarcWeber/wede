@@ -21,7 +21,7 @@ test('mouse drag down-right shows the close label and closes the tab', async ({ 
   const y = box!.y + box!.height / 2
   await page.mouse.move(x, y)
   await page.mouse.down()
-  // Stay inside the 5*D button cap so release fires Close instead of a drag.
+  // Stay inside the button cap so release fires Close instead of a drag.
   await page.mouse.move(x + 28, y + 28, { steps: 8 })
 
   await expect(page.getByText('Close tab')).toBeVisible()
@@ -140,13 +140,13 @@ test('tab drag enters drop mode only past the threshold and docks in a corner', 
   await page.mouse.move(x, y)
   await page.mouse.down()
 
-  // Inside the 5*D button cap and below 60px: still just a hint, not a tab drag.
+  // Inside the button cap and below the tab-drag threshold: only show the hint.
   await page.mouse.move(x + 25, y + 25, { steps: 5 })
   await expect(page.locator('[data-drop-corner="left"]')).toHaveCount(0)
   await expect(page.getByTestId('drag-hint-dot')).toBeVisible()
 
-  // Past 60px the tab detaches and the literal corner drop zones appear.
-  await page.mouse.move(x + 90, y + 90, { steps: 5 })
+  // Move past the directional-button range so the gesture becomes a tab drag.
+  await page.mouse.move(x + 230, y + 90, { steps: 8 })
   const left = page.locator('[data-drop-corner="left"]')
   await expect(left).toBeVisible()
   await expect(page.locator('[data-drop-corner="right"]')).toBeVisible()
@@ -158,6 +158,136 @@ test('tab drag enters drop mode only past the threshold and docks in a corner', 
 
   await expect(page.locator('[data-dock-side="left"]')).toBeVisible()
   await expect(page.getByLabel('Select main.go').first()).toBeVisible()
+})
+
+test('tab drag can switch from horizontal scrolling to returning to the main container', async ({ wede }) => {
+  const { page } = wede
+  await boot(page)
+
+  const mainTab = page.locator('[data-reorder-id]').filter({ hasText: 'main.go' }).first()
+  const mainBox = await mainTab.boundingBox()
+  expect(mainBox).not.toBeNull()
+  const startX = mainBox!.x + mainBox!.width / 2
+  const startY = mainBox!.y + mainBox!.height / 2
+
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(startX + 230, startY + 90, { steps: 8 })
+  const leftCorner = page.locator('[data-drop-corner="left"]')
+  await expect(leftCorner).toBeVisible()
+  const leftBox = await leftCorner.boundingBox()
+  expect(leftBox).not.toBeNull()
+  await page.mouse.move(leftBox!.x + leftBox!.width / 2, leftBox!.y + leftBox!.height / 2, { steps: 5 })
+  await page.mouse.up()
+
+  const dockedTab = page.locator('[data-dock-side="left"] [data-reorder-id]')
+    .filter({ hasText: 'main.go' }).first()
+  await expect(dockedTab).toBeVisible()
+
+  const dockedBox = await dockedTab.boundingBox()
+  const returnTarget = page.locator('[data-dock-area] [data-drop-mode="center"]:not([data-reorder-group])').first()
+  const targetBox = await returnTarget.boundingBox()
+  expect(dockedBox).not.toBeNull()
+  expect(targetBox).not.toBeNull()
+  const dockedX = dockedBox!.x + dockedBox!.width / 2
+  const dockedY = dockedBox!.y + dockedBox!.height / 2
+  await page.mouse.move(dockedX, dockedY)
+  await page.mouse.down()
+  // Start with the same horizontal direction the strip uses for scrolling.
+  await page.mouse.move(dockedX + 60, dockedY, { steps: 5 })
+  await expect(page.locator('[data-drop-corner="left"]').first()).toBeVisible()
+  await page.mouse.move(targetBox!.x + targetBox!.width / 2, targetBox!.y + targetBox!.height / 2, { steps: 8 })
+  await page.mouse.up()
+
+  await expect(page.locator('[data-drop-mode="center"][data-reorder-group] [data-reorder-id]')
+    .filter({ hasText: 'main.go' }).first()).toBeVisible()
+  await expect(page.locator('[data-dock-side="left"] [data-reorder-id]')
+    .filter({ hasText: 'main.go' })).toHaveCount(0)
+})
+
+test('a horizontally scrolled docked tab can transition from scrolling into a drag to center', async ({ wede }) => {
+  const { page } = wede
+  await page.setViewportSize({ width: 600, height: 500 })
+  await boot(page)
+
+  for (const name of ['README.md', 'long.txt']) {
+    await page.getByLabel('Select Files').first().click()
+    await page.getByText(name, { exact: true }).click()
+  }
+  await page.getByLabel('Select Files').first().click()
+  await page.getByText('src', { exact: true }).click()
+  await page.getByText('app.js', { exact: true }).click()
+  await page.getByLabel('Select Files').first().click()
+  await page.getByTitle('Expand one level').click()
+  await page.getByTitle('Expand one level').click()
+  await page.getByTitle('Expand one level').click()
+  await page.getByText('Button.tsx', { exact: true }).click()
+  await page.getByLabel('Select Files').first().click()
+  await page.getByText('Icon.tsx', { exact: true }).click()
+
+  const dockLeft = async (name: string) => {
+    const tab = page.locator('[data-reorder-id]:visible').filter({ hasText: name }).first()
+    await tab.scrollIntoViewIfNeeded()
+    const box = await tab.boundingBox()
+    expect(box).not.toBeNull()
+    const x = box!.x + box!.width / 2
+    const y = box!.y + box!.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 230, y + 90, { steps: 8 })
+    const leftCorner = page.locator('[data-drop-corner="left"]').first()
+    await expect(leftCorner).toBeVisible()
+    const target = await leftCorner.boundingBox()
+    expect(target).not.toBeNull()
+    await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2, { steps: 5 })
+    await page.mouse.up()
+    await expect(page.locator('[data-dock-side="left"] [data-reorder-id]').filter({ hasText: name })).toBeVisible()
+  }
+
+  await dockLeft('main.go')
+  await dockLeft('README.md')
+  await dockLeft('Button.tsx')
+  await dockLeft('Icon.tsx')
+  await dockLeft('app.js')
+
+  const group = page.locator('[data-dock-side="left"] [data-reorder-group]').first()
+  const overflow = await group.evaluate((el) => ({
+    maxScroll: el.scrollWidth - el.clientWidth,
+  }))
+  expect(overflow.maxScroll).toBeGreaterThan(100)
+  await group.evaluate((el) => { el.scrollLeft = el.scrollWidth - el.clientWidth })
+
+  const tab = group.locator('[data-reorder-id]').last()
+  const tabBox = await tab.boundingBox()
+  expect(tabBox).not.toBeNull()
+  const startX = tabBox!.x + tabBox!.width / 2
+  const startY = tabBox!.y + tabBox!.height / 2
+  const groupRight = await group.evaluate((el) => el.getBoundingClientRect().right)
+  const edgeDistance = Math.ceil(groupRight - startX)
+  expect(edgeDistance).toBeLessThan(45)
+  const scrollBefore = await group.evaluate((el) => el.scrollLeft)
+  await page.mouse.move(startX, startY)
+  await page.mouse.down()
+  await page.mouse.move(startX + 20, startY, { steps: 1 })
+  const scrollAfter = await group.evaluate((el) => el.scrollLeft)
+  expect(scrollAfter).toBeLessThan(scrollBefore)
+
+  await page.mouse.move(startX + edgeDistance + 1, startY, { steps: 1 })
+  const scrollAtHandoff = await group.evaluate((el) => el.scrollLeft)
+  await page.mouse.move(startX + 19, startY, { steps: 1 })
+  await expect.poll(() => group.evaluate((el) => el.scrollLeft)).toBe(scrollAtHandoff)
+
+  const center = page.locator('[data-dock-area] > div > div > [data-drop-mode="center"]')
+  const centerBox = await center.boundingBox()
+  expect(centerBox).not.toBeNull()
+  const dropX = Math.max(groupRight + 20, startX + 45)
+  await page.mouse.move(dropX, startY, { steps: 8 })
+  await expect(page.locator('[data-drop-corner="left"]').first()).toBeVisible()
+  await page.mouse.up()
+
+  const returnedTab = page.locator('[data-reorder-id]').filter({ hasText: 'app.js' }).first()
+  await expect.poll(() => returnedTab.evaluate((el) => el.closest('[data-drop-mode]')?.getAttribute('data-drop-mode')))
+    .toBe('center')
 })
 
 test('tab dragged into the empty centre floats at the release point', async ({ wede }) => {
@@ -199,7 +329,7 @@ test('dragging straight down past the hint region floats instead of opening the 
 
   await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(x, y + 180, { steps: 12 })
+  await page.mouse.move(x, y + 230, { steps: 12 })
   await page.mouse.up()
 
   await expect(page.locator('[data-float]').first()).toBeVisible()
@@ -219,8 +349,8 @@ test('tab drag ending with a horizontal move still drops and clears drop mode', 
   await page.mouse.move(x, y)
   await page.mouse.down()
 
-  // Start a tab drag (past the 5*D button cap and the tab-drag threshold).
-  await page.mouse.move(x, y + 130, { steps: 10 })
+  // Start a tab drag past the directional-button cap and drag threshold.
+  await page.mouse.move(x, y + 230, { steps: 12 })
   await expect(page.locator('[data-drop-corner="left"]')).toBeVisible()
 
   // End with a horizontal move over another tab. This used to match the

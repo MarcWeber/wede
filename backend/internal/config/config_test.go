@@ -37,6 +37,53 @@ func TestParseDefaults(t *testing.T) {
 	if cfg.SessionTimeoutHours != 24 {
 		t.Errorf("SessionTimeoutHours = %d, want default 24", cfg.SessionTimeoutHours)
 	}
+	if cfg.PersistMode != "none" {
+		t.Errorf("PersistMode = %q, want default none", cfg.PersistMode)
+	}
+	if cfg.PersistModeDirtySecs != 300 {
+		t.Errorf("PersistModeDirtySecs = %d, want default 300", cfg.PersistModeDirtySecs)
+	}
+}
+
+func TestParsePersistMode(t *testing.T) {
+	for _, mode := range []string{"none", "tmux", "screen"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg, err := parse([]byte(`{"password":"x","persist_mode":"` + mode + `"}`))
+			if err != nil {
+				t.Fatalf("parse persist_mode %q: %v", mode, err)
+			}
+			if cfg.PersistMode != mode {
+				t.Errorf("PersistMode = %q, want %q", cfg.PersistMode, mode)
+			}
+		})
+	}
+	if _, err := parse([]byte(`{"password":"x","persist_mode":"other"}`)); err == nil {
+		t.Fatal("expected invalid persist_mode to be rejected")
+	}
+	layer, err := ParseLayerSpec("persist_mode:hot:mode.yaml")
+	if err != nil || len(layer.Keys) != 1 || layer.Keys[0] != "persist_mode" {
+		t.Fatalf("persist_mode config layer = %+v, err=%v", layer, err)
+	}
+}
+
+func TestParsePersistModeDirtySecs(t *testing.T) {
+	cfg, err := parse([]byte(`{"password":"x","persist_mode_dirty_secs":20}`))
+	if err != nil {
+		t.Fatalf("parse persist_mode_dirty_secs: %v", err)
+	}
+	if cfg.PersistModeDirtySecs != 20 {
+		t.Fatalf("PersistModeDirtySecs = %d, want 20", cfg.PersistModeDirtySecs)
+	}
+	if cfg, err := parse([]byte(`{"password":"x","persist_mode_dirty_secs":0}`)); err != nil || cfg.PersistModeDirtySecs != 300 {
+		t.Fatalf("zero dirty timeout should use default 300 seconds; config=%+v err=%v", cfg, err)
+	}
+	if _, err := parse([]byte(`{"password":"x","persist_mode_dirty_secs":19}`)); err == nil {
+		t.Fatal("expected dirty timeout below 20 seconds to be rejected")
+	}
+	layer, err := ParseLayerSpec("persist_mode_dirty_secs:hot:mode.yaml")
+	if err != nil || len(layer.Keys) != 1 || layer.Keys[0] != "persist_mode_dirty_secs" {
+		t.Fatalf("persist_mode_dirty_secs config layer = %+v, err=%v", layer, err)
+	}
 }
 
 func TestParseSessionTimeoutHours(t *testing.T) {

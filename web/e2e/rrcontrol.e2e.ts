@@ -1,0 +1,276 @@
+import { readFile } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test, type BrowserContext, type WebSocketRoute } from '@playwright/test'
+import { installBackend, seed } from './fixtures.js'
+
+const BASE_URL = `http://localhost:${process.env.E2E_PORT ?? 47351}`
+const RR_DIST = resolve(fileURLToPath(new URL('../../backend/rrcontrol/dist/', import.meta.url)))
+const RR_PAGE = fileURLToPath(new URL('../../backend/rrcontrol/web/remote-control.html', import.meta.url))
+
+const rrLoader = `(function () {
+  var script = document.currentScript;
+  if (!script || !script.src) return;
+  var here = new URL(script.src, location.href);
+  var base = here.pathname.replace(/script\\.js$/, '');
+  var mod = new URL(base + 'embed/main.js', here.origin);
+  var params = new URLSearchParams(here.search);
+  for (var key of ['who', 'tab_id']) {
+    var value = params.get(key);
+    if (value) mod.searchParams.set(key, value);
+  }
+  var tag = document.createElement('script');
+  tag.type = 'module';
+  tag.src = mod.href;
+  (document.head || document.documentElement).appendChild(tag);
+})();`
+
+async function installRRControlAssets(context: BrowserContext): Promise<void> {
+  const html = await readFile(RR_PAGE, 'utf8')
+  const dashboardHtml = html.replace('src="rc/main.js"', 'src="/rrcontrol/rc/main.js"')
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/remote-control') {
+      await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: dashboardHtml })
+      return
+    }
+    const rrcontrolPath = url.pathname.lastIndexOf('/rrcontrol/')
+    if (rrcontrolPath < 0) {
+      await route.continue()
+      return
+    }
+    const relative = url.pathname.slice(rrcontrolPath + '/rrcontrol/'.length)
+    if (relative === 'remote-control') {
+      await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html })
+      return
+    }
+    if (relative === 'script.js') {
+      await route.fulfill({ status: 200, contentType: 'application/javascript', body: rrLoader })
+      return
+    }
+
+    const file = resolve(RR_DIST, relative)
+    if (!file.startsWith(`${RR_DIST}${sep}`)) {
+      await route.fulfill({ status: 404, body: 'not found' })
+      return
+    }
+    try {
+      const body = await readFile(file)
+      const contentType = file.endsWith('.js') ? 'application/javascript' : 'application/octet-stream'
+      await route.fulfill({ status: 200, contentType, body })
+    } catch {
+      await route.fulfill({ status: 404, body: 'not found' })
+    }
+  })
+}
+
+type ClientInfo = {
+  id: string
+  tab_id: string
+  who: string
+  url: string
+  title: string
+  watching: boolean
+  watchers: number
+}
+
+type RRClient = { socket: WebSocketRoute; info: ClientInfo | null }
+type RRSupport = { socket: WebSocketRoute; target: string | null; pending: string | null }
+type RelayMessage = Record<string, unknown> & { type: string }
+
+function parseMessage(message: string | Buffer): RelayMessage | null {
+  try {
+    const parsed: unknown = JSON.parse(typeof message === 'string' ? message : message.toString())
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const candidate = parsed as Record<string, unknown>
+    return typeof candidate.type === 'string' ? (candidate as RelayMessage) : null
+  } catch {
+    return null
+  }
+}
+
+function send(socket: WebSocketRoute, message: unknown): void {
+  socket.send(JSON.stringify(message))
+}
+
+class RRRelay {
+  private clients = new Map<string, RRClient>()
+  private supports = new Set<RRSupport>()
+
+  route = (socket: WebSocketRoute): void => {
+    const url = new URL(socket.url())
+    const role = url.searchParams.get('role')
+    if (role === 'client') this.routeClient(socket, url)
+    if (role === 'support') this.routeSupport(socket)
+  }
+
+  private routeClient(socket: WebSocketRoute, url: URL): void {
+    const id = url.searchParams.get('tab_id') || url.searchParams.get('id') || 'client-tab'
+    const client: RRClient = { socket, info: null }
+    this.clients.set(id, client)
+    send(socket, { type: 'identity', id })
+
+    socket.onMessage((raw) => {
+      const message = parseMessage(raw)
+      if (!message) return
+      if (message.type === 'hello') {
+        client.info = {
+          id,
+          tab_id: id,
+          who: typeof message.who === 'string' ? message.who : '',
+          url: typeof message.url === 'string' ? message.url : '',
+          title: typeof message.title === 'string' ? message.title : '',
+          watching: false,
+          watchers: 0,
+        }
+        this.broadcastList()
+      } else if (message.type === 'invite-response') {
+        for (const support of this.supports) {
+          if (support.pending !== id) continue
+          support.pending = null
+          if (message.accepted === true) this.attach(support, client)
+          else send(support.socket, { type: 'watch-denied', reason: 'declined by visitor' })
+        }
+      } else if (message.type === 'rrweb') {
+        for (const support of this.supports) {
+          if (support.target === id) send(support.socket, { type: 'rrweb', event: message.event })
+        }
+      }
+    })
+
+    socket.onClose(() => {
+      if (this.clients.get(id) === client) this.clients.delete(id)
+      this.broadcastList()
+    })
+  }
+
+  private routeSupport(socket: WebSocketRoute): void {
+    const support: RRSupport = { socket, target: null, pending: null }
+    this.supports.add(support)
+    socket.onMessage((raw) => {
+      const message = parseMessage(raw)
+      if (!message) return
+      if (message.type === 'list-request') {
+        this.sendList(support)
+      } else if (message.type === 'watch') {
+        const client = this.clients.get(String(message.target))
+        if (!client?.info) {
+          send(socket, { type: 'watch-denied', reason: 'page is gone' })
+          return
+        }
+        support.pending = client.info.id
+        send(socket, { type: 'watch-pending' })
+        send(client.socket, { type: 'watch-request' })
+      } else if (message.type === 'unwatch') {
+        support.target = null
+      } else if (message.type === 'stats-request' && support.target) {
+        send(socket, {
+          type: 'stats', target: support.target, events: 0, payload: 0,
+          pageUp: 0, pageDown: 0, viewerUp: 0, viewerDown: 0, compressed: false,
+        })
+      }
+    })
+    socket.onClose(() => this.supports.delete(support))
+  }
+
+  private attach(support: RRSupport, client: RRClient): void {
+    if (!client.info) return
+    support.target = client.info.id
+    client.info.watching = true
+    client.info.watchers = 1
+    send(client.socket, { type: 'watch-start', id: client.info.id, canControl: true })
+    send(support.socket, {
+      type: 'watch-started',
+      target: client.info.id,
+      canControl: true,
+      who: client.info.who,
+      url: client.info.url,
+      title: client.info.title,
+    })
+    this.broadcastList()
+  }
+
+  private sendList(support: RRSupport): void {
+    send(support.socket, {
+      type: 'list',
+      clients: [...this.clients.values()].flatMap((client) => client.info ? [client.info] : []),
+    })
+  }
+
+  private broadcastList(): void {
+    for (const support of this.supports) this.sendList(support)
+  }
+}
+
+test('a teacher can watch a signed-out page and see its form inputs', async ({ browser, page }) => {
+  const relay = new RRRelay()
+  const teacherContext = page.context()
+  const anonymousContext = await browser.newContext({
+    baseURL: BASE_URL,
+    viewport: { width: 390, height: 844 },
+    serviceWorkers: 'block',
+  })
+
+  try {
+    await installRRControlAssets(teacherContext)
+    await installRRControlAssets(anonymousContext)
+    await teacherContext.routeWebSocket(/\/rrcontrol\/ws(?:\?.*)?$/, relay.route)
+    await anonymousContext.routeWebSocket(/\/rrcontrol\/ws(?:\?.*)?$/, relay.route)
+    await installBackend(page, { teacher: true, rrcontrol: 'ask', websocket: relay.route })
+    await seed(page, 'themed')
+    await page.addInitScript(() => {
+      localStorage.setItem('wede_token', 'wede_session_token_abc')
+      localStorage.setItem('wede_username', 'teacher')
+      localStorage.setItem('wede_role', 'owner')
+      localStorage.setItem('wede_teacher', '1')
+    })
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await expect(page.getByText('README.md')).toBeVisible()
+
+    const popupPromise = page.waitForEvent('popup')
+    await page.getByTitle('Menu').click()
+    await page.getByRole('menuitem', { name: 'RR Control' }).click()
+    const controlPage = await popupPromise
+    await expect(controlPage).toHaveURL(/\/remote-control$/)
+    await expect(controlPage).toHaveTitle('Remote Control — rrweb')
+    await expect(controlPage.locator('#conn-state')).toHaveText('connected')
+
+    const anonymousPage = await anonymousContext.newPage()
+    await installBackend(anonymousPage, { rrcontrol: 'ask', websocket: relay.route })
+    await seed(anonymousPage, 'themed')
+    await anonymousPage.goto('/')
+    await expect(anonymousPage.getByPlaceholder('Enter password')).toBeVisible()
+    expect(await anonymousPage.evaluate(() => localStorage.getItem('wede_token'))).toBeNull()
+
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      (window as Window & { __rrwebRemote?: { tabID?: string } }).__rrwebRemote?.tabID || '',
+    )).not.toBe('')
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      (window as Window & { __rrwebRemote?: { who?: string } }).__rrwebRemote?.who || '',
+    )).toMatch(/^anonymous-/)
+    const guestTabID = await anonymousPage.evaluate(() =>
+      (window as Window & { __rrwebRemote?: { tabID?: string } }).__rrwebRemote?.tabID || '',
+    )
+    const guestClient = controlPage.locator(`.client[data-id="${guestTabID}"]`)
+    await expect(guestClient).toHaveCount(1)
+    await guestClient.click()
+    await expect(anonymousPage.locator('#rrw-invite')).toBeVisible()
+    await anonymousPage.locator('#rrw-invite').getByRole('button', { name: 'Allow' }).click()
+
+    const replay = controlPage.frameLocator('.viewer iframe')
+    await expect(replay.getByPlaceholder('Your name')).toBeVisible()
+    await expect(replay.getByPlaceholder('Enter password')).toBeVisible()
+    await expect(replay.locator('.animate-fade-in')).toHaveCSS('opacity', '1')
+    await expect(replay.locator('body')).not.toBeEmpty()
+
+    const holdOpenMs = Number.parseInt(process.env.E2E_HOLD_OPEN_MS ?? '', 10)
+    if (Number.isFinite(holdOpenMs) && holdOpenMs > 0) {
+      await page.waitForTimeout(holdOpenMs)
+    }
+  } finally {
+    await anonymousContext.close()
+  }
+})

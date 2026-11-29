@@ -97,7 +97,7 @@ export interface DragEndInfo extends DragHintInfo {
 export interface UseDragHintsOptions {
   actions: DragHintAction[]
   onAction?: (action: DragHintAction, info: DragHintInfo) => void
-  onHorizontalDrag?: (dx: number, info: DragHintInfo) => boolean | void
+  onHorizontalDrag?: (dx: number, info: DragHintInfo) => boolean | 'drag' | void
   onDragStart?: (info: DragHintInfo) => void
   onDragCancel?: () => void
   // Called when the "rest" action fires on release — i.e. the user dragged
@@ -415,7 +415,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
     const direct = document.elementFromPoint(x, y) as HTMLElement | null
     if (direct) return direct
     // Fallback: scan all reorder-id elements by bounding rect
-    const all = document.querySelectorAll('[data-reorder-id]') as NodeListOf<HTMLElement>
+    const all = document.querySelectorAll<HTMLElement>('[data-reorder-id]')
     let best: HTMLElement | null = null
     for (let i = 0; i < all.length; i++) {
       const r = all[i].getBoundingClientRect()
@@ -524,6 +524,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
       const triggerDistance = optsRef.current.triggerDistance ?? 15
       let dragging = false
       let scrolling = false
+      let scrollHandoff = false
       let tabDragMode = false
       let dragStarted = false
       let cancelled = false
@@ -578,10 +579,10 @@ export function useDragHints(opts: UseDragHintsOptions) {
         const adx = Math.abs(dx)
         const distance = Math.hypot(dx, dy)
 
-        // Horizontal scroll wins until tab-drag mode starts. This is checked on
-        // every mouse move, not just the first one, so a slow drag cannot turn a
-        // scroll into a reorder by crossing 8px first.
+        // Continue scrolling while the strip can move; once it reaches an edge,
+        // let the same horizontal gesture turn into a tab drag.
         if (
+          !scrollHandoff &&
           !tabDragMode &&
           pointerType === 'mouse' &&
           optsRef.current.onHorizontalDrag &&
@@ -590,19 +591,13 @@ export function useDragHints(opts: UseDragHintsOptions) {
         ) {
           const mouseAction = getActiveMouseAction(dx, dy)
           if (mouseAction) {
-            if (!scrolling) {
-              scrolling = true
-              lastX = ev.clientX
-              if (dragging) {
-                dragging = false
-                if (dragStarted) optsRef.current.onDragCancel?.()
-                dragStarted = false
-              }
+            if (!scrolling && dragging) {
+              dragging = false
+              if (dragStarted) optsRef.current.onDragCancel?.()
+              dragStarted = false
             }
             const step = ev.clientX - lastX
-            lastX = ev.clientX
             const handled = optsRef.current.onHorizontalDrag(step, info(ev))
-            ev.preventDefault()
             if (handled === false) {
               // The pointer left the strip: reset the whole gesture instead of
               // letting it turn into a drop/reorder on release.
@@ -611,18 +606,30 @@ export function useDragHints(opts: UseDragHintsOptions) {
               setStateSync(null)
               return
             }
-            setStateSync({
-              startX,
-              startY,
-              x: ev.clientX,
-              y: ev.clientY,
-              position: null,
-              target,
-              pointerType,
-              tabDragMode: false,
-            })
-            return
+            if (handled !== 'drag') {
+              scrolling = true
+              lastX = ev.clientX
+              ev.preventDefault()
+              setStateSync({
+                startX,
+                startY,
+                x: ev.clientX,
+                y: ev.clientY,
+                position: null,
+                target,
+                pointerType,
+                tabDragMode: false,
+              })
+              return
+            }
+            scrolling = false
+            scrollHandoff = true
           }
+        }
+
+        if (scrolling && !is_x_scroll(dx, dy)) {
+          scrolling = false
+          scrollHandoff = true
         }
 
         if (!dragging && !scrolling && distance >= 8) {
@@ -640,7 +647,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
         // A directional button always wins. Tab-drag only starts when there is
         // no action under the pointer, so dragging toward "Close tab" does not
         // silently turn into a reorder at 60px.
-        if (!tabDragMode && !getActiveButtonAction(activePosition, distance) && distance >= TAB_DRAG_THRESHOLD) {
+        if (!tabDragMode && (scrollHandoff || !getActiveButtonAction(activePosition, distance)) && distance >= TAB_DRAG_THRESHOLD) {
           tabDragMode = true
           dragStarted = true
           optsRef.current.onDragStart?.(info(ev))
@@ -719,6 +726,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
     target: Element | null
     dragging: boolean
     scrolling: boolean
+    scrollHandoff: boolean
     tabDragMode: boolean
     dragStarted: boolean
     cancelled: boolean
@@ -739,6 +747,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
       target,
       dragging: false,
       scrolling: false,
+      scrollHandoff: false,
       tabDragMode: false,
       dragStarted: false,
       cancelled: false,
@@ -761,12 +770,18 @@ export function useDragHints(opts: UseDragHintsOptions) {
     if (distance < 8 && !s.scrolling) return
 
     if (s.scrolling) {
-      // Leaving the strip resets the gesture instead of starting a drop.
       const group = s.target?.closest('[data-reorder-group]') as HTMLElement | null
       if (group) {
         const r = group.getBoundingClientRect()
         const inside = t.clientX >= r.left && t.clientX <= r.right && t.clientY >= r.top && t.clientY <= r.bottom
-        if (!inside) {
+        const maxScroll = Math.max(0, group.scrollWidth - group.clientWidth)
+        const horizontal = adx > 18 && is_x_scroll(dx, dy)
+        const canScroll = horizontal && (dx > 0 ? group.scrollLeft > 0 : group.scrollLeft < maxScroll)
+        if (inside && (distance < TAB_DRAG_THRESHOLD || canScroll)) {
+          setStateSync(null)
+          return
+        }
+        if (!inside && distance < TAB_DRAG_THRESHOLD) {
           s.cancelled = true
           s.scrolling = false
           s.dragging = false
@@ -774,9 +789,13 @@ export function useDragHints(opts: UseDragHintsOptions) {
           setStateSync(null)
           return
         }
+        s.scrolling = false
+        s.scrollHandoff = true
+        e.preventDefault()
+      } else {
+        s.scrolling = false
+        s.scrollHandoff = true
       }
-      setStateSync(null)
-      return
     }
 
     // Horizontal touch is native strip scrolling — only for reorderable tab
@@ -784,7 +803,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
     // should not be treated as horizontal scroll so that directional swipe
     // buttons (e.g. "Add Terminal" on a right swipe) still fire.
     const inReorderGroup = s.target?.closest('[data-reorder-group]') !== null
-    if (!s.tabDragMode && inReorderGroup && adx > 18 && is_x_scroll(dx, dy)) {
+    if (!s.scrollHandoff && !s.tabDragMode && inReorderGroup && adx > 18 && is_x_scroll(dx, dy)) {
       s.scrolling = true
       s.position = null
       if (s.dragging) {
@@ -810,7 +829,7 @@ export function useDragHints(opts: UseDragHintsOptions) {
       optsRef.current.actions.find(
         (a) => a.type === 'button' && actionAvailable(a, optsRef.current.mode) && a.position === s.position,
       )
-    if (!s.tabDragMode && !button && distance >= TAB_DRAG_THRESHOLD) {
+    if (!s.tabDragMode && (s.scrollHandoff || !button) && distance >= TAB_DRAG_THRESHOLD) {
       s.tabDragMode = true
       s.dragStarted = true
       optsRef.current.onDragStart?.({

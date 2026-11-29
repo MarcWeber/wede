@@ -10,6 +10,13 @@ min_password_chars: 12
 # Absolute login session lifetime in hours (default: 24; not an idle timeout).
 session_timeout_hours: 24
 
+# Terminal persistence: none, tmux, or screen (default: none).
+# Install the selected program and make it available on the server's PATH.
+persist_mode: none
+# Flush changed tab-layout snapshots after this many seconds (default: 300, minimum: 20).
+# Use 20 for testing; pending changes are also flushed on graceful shutdown.
+persist_mode_dirty_secs: 20
+
 # Login through a .wede_one_time_login_<token> file in the server's working
 # directory: remove consumes the file, keep allows reuse, off disables (default).
 # Empty token files do not expire; write YYYY-MM-DD or YYYY-MM-DD HH:mm to set

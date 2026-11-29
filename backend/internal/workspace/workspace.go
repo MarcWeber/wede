@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
@@ -63,7 +64,8 @@ type Workspace struct {
 	// fileHidePatterns are glob patterns for files/dirs hidden in the explorer.
 	fileHidePatterns []string
 	// tabSession fetches the saved layout for the connecting user.
-	tabSession func(sessionKey, username string) []byte
+	tabSession  func(context, dir, username string) []byte
+	persistMode string
 
 	mu          sync.Mutex
 	files       *files.Handler
@@ -89,6 +91,16 @@ func (r *Workspace) Folder() *folder.Manager { return r.ws }
 
 // Root is the absolute project path this workspace is pinned to.
 func (r *Workspace) Root() string { return r.ws.Current() }
+
+func (r *Workspace) stableID() string {
+	data := strings.Join([]string{r.Template, r.Name, filepath.Clean(r.Root())}, "\x00")
+	hash := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(hash[:])
+}
+
+func (r *Workspace) tabSessionKey(context, dir string) string {
+	return tabStateKey("workspace-"+r.stableID(), context, dir)
+}
 
 // Users returns the number of live presence members. A session with any user
 // connected is never expired by the idle janitor.
@@ -171,7 +183,10 @@ func (r *Workspace) Terminal() *terminal.Handler {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.terminal == nil {
-		r.terminal = terminal.New(r.ws, r.frameAncestors)
+		r.terminal = terminal.NewWithOptions(r.ws, r.frameAncestors, terminal.Options{
+			PersistMode: r.persistMode,
+			Workspace:   r.Template + ":" + r.Name,
+		})
 	}
 	return r.terminal
 }
@@ -334,17 +349,20 @@ func (r *Workspace) shutdown() {
 
 // Manager owns the set of live workspaces. Safe for concurrent use.
 type Manager struct {
-	mu               sync.RWMutex
-	workspaces       map[string]*Workspace
-	order            []string // preserves creation order for stable listing
-	templates        map[string]Template
-	defaultTimeout   int
-	frameAncestors   string // threaded into per-workspace terminal/lsp origin checks
-	allowedRoot      string // base dir under which new workspaces may be created ("" = no restriction)
-	allowCustomDir   bool   // permit POST /api/workspaces from an arbitrary path
-	canLead          func(username string) bool
-	visibleTabTypes  map[string]bool // global visible tab types from config
-	fileHidePatterns []string        // glob patterns for hidden files in explorer
+	mu                   sync.RWMutex
+	workspaces           map[string]*Workspace
+	order                []string // preserves creation order for stable listing
+	templates            map[string]Template
+	defaultTimeout       int
+	frameAncestors       string // threaded into per-workspace terminal/lsp origin checks
+	allowedRoot          string // base dir under which new workspaces may be created ("" = no restriction)
+	allowCustomDir       bool   // permit POST /api/workspaces from an arbitrary path
+	canLead              func(username string) bool
+	visibleTabTypes      map[string]bool // global visible tab types from config
+	fileHidePatterns     []string        // glob patterns for hidden files in explorer
+	persistMode          string
+	persistModeDirtySecs int
+	tabSessionPath       string
 
 	tabSessions *tabSessionStore
 }
@@ -379,12 +397,14 @@ type SessionInfo struct {
 // may be created (see folder.ValidateRoot); an empty value disables that check.
 func NewManager(frameAncestors, allowedRoot string) *Manager {
 	return &Manager{
-		workspaces:     make(map[string]*Workspace),
-		templates:      make(map[string]Template),
-		defaultTimeout: 600,
-		frameAncestors: frameAncestors,
-		allowedRoot:    allowedRoot,
-		tabSessions:    newTabSessionStore(),
+		workspaces:           make(map[string]*Workspace),
+		templates:            make(map[string]Template),
+		defaultTimeout:       600,
+		frameAncestors:       frameAncestors,
+		allowedRoot:          allowedRoot,
+		persistMode:          "none",
+		persistModeDirtySecs: 300,
+		tabSessions:          newTabSessionStore(),
 	}
 }
 
@@ -395,6 +415,68 @@ func (m *Manager) SetAllowCustomDirectory(allow bool) {
 	m.mu.Lock()
 	m.allowCustomDir = allow
 	m.mu.Unlock()
+}
+
+func (m *Manager) SetTabSessionPath(path string) error {
+	m.mu.Lock()
+	m.tabSessionPath = path
+	mode := m.persistMode
+	m.mu.Unlock()
+	return m.tabSessions.ConfigurePersistence(path, mode != "none")
+}
+
+func (m *Manager) SetPersistMode(mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = "none"
+	}
+	switch mode {
+	case "none", "tmux", "screen":
+	default:
+		return fmt.Errorf("persist_mode must be one of: none, tmux, screen")
+	}
+	m.mu.Lock()
+	if m.persistMode == mode {
+		m.mu.Unlock()
+		return nil
+	}
+	m.persistMode = mode
+	path := m.tabSessionPath
+	workspaces := make([]*Workspace, 0, len(m.workspaces))
+	for _, r := range m.workspaces {
+		workspaces = append(workspaces, r)
+	}
+	m.mu.Unlock()
+
+	for _, r := range workspaces {
+		r.mu.Lock()
+		r.persistMode = mode
+		if r.terminal != nil {
+			r.terminal.SetPersistMode(mode)
+		}
+		r.mu.Unlock()
+	}
+	return m.tabSessions.ConfigurePersistence(path, mode != "none")
+}
+
+func (m *Manager) SetPersistModeDirtySecs(secs int) error {
+	maxSeconds := int((1<<63 - 1) / int64(time.Second))
+	if secs < 20 || secs > maxSeconds {
+		return fmt.Errorf("persist_mode_dirty_secs must be between 20 and %d", maxSeconds)
+	}
+	m.mu.Lock()
+	if m.persistModeDirtySecs == secs {
+		m.mu.Unlock()
+		return nil
+	}
+	m.persistModeDirtySecs = secs
+	m.mu.Unlock()
+	m.tabSessions.SetDirtyTimeout(time.Duration(secs) * time.Second)
+	return nil
+}
+
+func (m *Manager) FlushTabSessions() error {
+	return m.tabSessions.Flush()
 }
 
 // SetDefaultTimeout sets the fallback idle timeout for new sessions.
@@ -512,21 +594,16 @@ func (m *Manager) Register(name string, ws *folder.Manager) *Workspace {
 	}
 	m.mu.RLock()
 	timeout := m.defaultTimeout
+	persistMode := m.persistMode
 	m.mu.RUnlock()
 	now := time.Now()
 	r := &Workspace{
 		ID: newID(), Name: name, Template: name, CreatedAt: now,
 		ws: ws, frameAncestors: m.frameAncestors, canLead: m.canLead,
-		timeoutSecs: timeout, lastActive: now,
+		timeoutSecs: timeout, lastActive: now, persistMode: persistMode,
 		visibleTabTypes: m.visibleTabTypes, fileHidePatterns: m.fileHidePatterns,
-		tabSession: func(sessionKey, username string) []byte {
-			st := m.tabSessions.Get(sessionKey, username)
-			if st == nil {
-				return nil
-			}
-			return st.Data
-		},
 	}
+	m.attachTabSessionGetter(r)
 	m.register(r)
 	return r
 }
@@ -548,21 +625,16 @@ func (m *Manager) Create(name, root string) (*Workspace, error) {
 	}
 	m.mu.RLock()
 	timeout := m.defaultTimeout
+	persistMode := m.persistMode
 	m.mu.RUnlock()
 	now := time.Now()
 	r := &Workspace{
 		ID: newID(), Name: name, Template: "custom", CreatedAt: now,
 		ws: ws, frameAncestors: m.frameAncestors, canLead: m.canLead,
-		timeoutSecs: timeout, lastActive: now,
+		timeoutSecs: timeout, lastActive: now, persistMode: persistMode,
 		visibleTabTypes: m.visibleTabTypes, fileHidePatterns: m.fileHidePatterns,
-		tabSession: func(sessionKey, username string) []byte {
-			st := m.tabSessions.Get(sessionKey, username)
-			if st == nil {
-				return nil
-			}
-			return st.Data
-		},
 	}
+	m.attachTabSessionGetter(r)
 	m.register(r)
 	return r, nil
 }
@@ -574,6 +646,7 @@ func (m *Manager) CreateFromTemplate(templateName, sessionName string) (*Workspa
 	m.mu.RLock()
 	tpl, ok := m.templates[templateName]
 	timeout := m.defaultTimeout
+	persistMode := m.persistMode
 	m.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("unknown workspace template %q", templateName)
@@ -598,16 +671,10 @@ func (m *Manager) CreateFromTemplate(templateName, sessionName string) (*Workspa
 	r := &Workspace{
 		ID: newID(), Name: name, Template: templateName, CreatedAt: now,
 		ws: ws, frameAncestors: m.frameAncestors, canLead: m.canLead,
-		timeoutSecs: timeout, lastActive: now,
+		timeoutSecs: timeout, lastActive: now, persistMode: persistMode,
 		visibleTabTypes: tpl.VisibleTabTypes, fileHidePatterns: m.fileHidePatterns,
-		tabSession: func(sessionKey, username string) []byte {
-			st := m.tabSessions.Get(sessionKey, username)
-			if st == nil {
-				return nil
-			}
-			return st.Data
-		},
 	}
+	m.attachTabSessionGetter(r)
 	m.register(r)
 	return r, nil
 }
@@ -644,6 +711,23 @@ func (m *Manager) TabSessions() *tabSessionStore {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.tabSessions
+}
+
+func (m *Manager) attachTabSessionGetter(r *Workspace) {
+	r.tabSession = func(context, dir, username string) []byte {
+		st := m.tabSessions.Get(r.tabSessionKey(context, dir), username)
+		if st == nil {
+			return nil
+		}
+		return append([]byte(nil), st.Data...)
+	}
+}
+
+func (m *Manager) tabSessionKeyForWorkspace(id, context, dir string) string {
+	if r, ok := m.Get(id); ok {
+		return r.tabSessionKey(context, dir)
+	}
+	return tabStateKey(id, context, dir)
 }
 
 // Get returns the workspace with the given id.

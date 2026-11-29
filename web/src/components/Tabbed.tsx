@@ -97,13 +97,6 @@ export default function Tabbed({
     const tabId = tabEl?.dataset.reorderId ?? null
     if (!tabId) return
 
-    // Reorder: dropped on another tab within the same group
-    if (info.dropReorderId && info.dropReorderId !== tabId) {
-      onReorder?.(tabId, info.dropReorderId, info.dropReorderAfter)
-      onDragCancelViewMode?.()
-      return
-    }
-
     // Drop into a different view mode area (dock slot, another container, center).
     const sourceDropMode = info.target?.closest('[data-drop-mode]') as HTMLElement | null
     const sourceDropModeVal = sourceDropMode?.getAttribute('data-drop-mode')
@@ -116,6 +109,14 @@ export default function Tabbed({
       } else {
         onDropViewMode?.(tabId, dropModeVal)
       }
+      return
+    }
+
+    // Reorder only within the source view mode; a target tab in another
+    // container is a move, not a reorder in the source strip.
+    if (info.dropReorderId && info.dropReorderId !== tabId) {
+      onReorder?.(tabId, info.dropReorderId, info.dropReorderAfter)
+      onDragCancelViewMode?.()
       return
     }
 
@@ -140,9 +141,10 @@ export default function Tabbed({
       const r = group.getBoundingClientRect()
       const inside = info.clientX >= r.left && info.clientX <= r.right
         && info.clientY >= r.top && info.clientY <= r.bottom
-      if (!inside) return false
+      if (!inside) return 'drag'
+      const previousScrollLeft = group.scrollLeft
       group.scrollLeft -= dx
-      return true
+      return group.scrollLeft === previousScrollLeft ? 'drag' : true
     },
     onDragStart: (info) => {
       const tabEl = info.target?.closest('[data-reorder-id]') as HTMLElement | null

@@ -11,6 +11,7 @@ import type { useTerminals } from '../hooks/useTerminals'
 interface TerminalPanelProps {
   token: string | null | undefined
   workspaceId: string | null | undefined
+  collabContext?: string | null
   term: ReturnType<typeof useTerminals>
   visible: boolean
   isFullscreen?: boolean
@@ -24,7 +25,7 @@ interface TerminalPanelProps {
 // TerminalPanel — the docked, tabbed terminal panel. Terminal state lives in the
 // shared useTerminals hook (passed in as `term`) so it stays in sync with the
 // floating window manager.
-export default function TerminalPanel({ token, workspaceId, term, visible, isFullscreen, onToggleFullscreen, onPopOut, onlyId }: TerminalPanelProps) {
+export default function TerminalPanel({ token, workspaceId, collabContext, term, visible, isFullscreen, onToggleFullscreen, onPopOut, onlyId }: TerminalPanelProps) {
   const { terminalTheme } = useTheme()
   const { terminals, activeId, setActiveId, addTerminal, closeTerminal, closeSelected, setLocked, reorderTerminals, clearInitial, renameTerminal, autoNameTerminal, termRefs } = term
   const shown = onlyId != null ? terminals.filter((t) => t.id === onlyId) : terminals
@@ -198,6 +199,7 @@ export default function TerminalPanel({ token, workspaceId, term, visible, isFul
               ref={(r) => { if (r) termRefs.current[t.id] = r; else delete termRefs.current[t.id] }}
               token={token}
               workspaceId={workspaceId}
+              collabContext={collabContext}
               sessionId={`term-${t.id}`}
               visible={currentActive === t.id && visible}
               terminalTheme={terminalTheme}

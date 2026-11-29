@@ -24,17 +24,19 @@ import (
 // legacy single-password fields for backwards compatibility; when Users is
 // non-empty each configured user signs in with their own entry.
 type Config struct {
-	Branding            string                     `json:"branding,omitempty"`
-	Password            string                     `json:"password,omitempty"`
-	Users               map[string]string          `json:"users,omitempty"`
-	Teachers            StringList                 `json:"teachers,omitempty"`
-	Port                string                     `json:"port,omitempty"`
-	Host                string                     `json:"host,omitempty"`
-	Workspaces          map[string]WorkspaceConfig `json:"workspaces,omitempty"`
-	Defaults            Defaults                   `json:"defaults,omitempty"`
-	TokenLinkLogin      string                     `json:"token_link_login,omitempty"`
-	RRControl           string                     `json:"rrcontrol,omitempty"`
-	SessionTimeoutHours int                        `json:"session_timeout_hours,omitempty"`
+	Branding             string                     `json:"branding,omitempty"`
+	Password             string                     `json:"password,omitempty"`
+	Users                map[string]string          `json:"users,omitempty"`
+	Teachers             StringList                 `json:"teachers,omitempty"`
+	Port                 string                     `json:"port,omitempty"`
+	Host                 string                     `json:"host,omitempty"`
+	Workspaces           map[string]WorkspaceConfig `json:"workspaces,omitempty"`
+	Defaults             Defaults                   `json:"defaults,omitempty"`
+	TokenLinkLogin       string                     `json:"token_link_login,omitempty"`
+	RRControl            string                     `json:"rrcontrol,omitempty"`
+	SessionTimeoutHours  int                        `json:"session_timeout_hours,omitempty"`
+	PersistMode          string                     `json:"persist_mode,omitempty"`
+	PersistModeDirtySecs int                        `json:"persist_mode_dirty_secs,omitempty"`
 
 	// MinPasswordChars is the minimum length for a plaintext password or user
 	// entry. 0 disables the check. Defaults to 12.
@@ -216,7 +218,7 @@ type Layer struct {
 }
 
 var validKeys = map[string]bool{
-	"all": true, "users": true, "teachers": true, "workspaces": true, "defaults": true, "rrcontrol": true,
+	"all": true, "users": true, "teachers": true, "workspaces": true, "defaults": true, "rrcontrol": true, "persist_mode": true, "persist_mode_dirty_secs": true,
 }
 
 // ParseLayerSpec parses "users,teachers:hot:foo.yaml". The source may itself
@@ -232,7 +234,7 @@ func ParseLayerSpec(spec string) (Layer, error) {
 	}
 	for _, k := range keys {
 		if !validKeys[k] {
-			return Layer{}, fmt.Errorf("invalid config key %q (want all|users|teachers|workspaces|defaults|rrcontrol)", k)
+			return Layer{}, fmt.Errorf("invalid config key %q (want all|users|teachers|workspaces|defaults|rrcontrol|persist_mode|persist_mode_dirty_secs)", k)
 		}
 	}
 	mode := strings.ToLower(strings.TrimSpace(parts[1]))
@@ -472,16 +474,18 @@ func (s *Store) build() (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{
-		Branding:            "wede",
-		Port:                "9090",
-		Host:                "127.0.0.1",
-		Defaults:            Defaults{WorkspaceTimeoutSecs: 600},
-		MinPasswordChars:    12,
-		TokenLinkLogin:      "off",
-		RRControl:           "no",
-		SessionTimeoutHours: defaultSessionTimeoutHours,
-		ViewImage:           "tab-viewer",
-		ViewPdf:             "tab-pdf-js",
+		Branding:             "wede",
+		Port:                 "9090",
+		Host:                 "127.0.0.1",
+		Defaults:             Defaults{WorkspaceTimeoutSecs: 600},
+		MinPasswordChars:     12,
+		TokenLinkLogin:       "off",
+		RRControl:            "no",
+		SessionTimeoutHours:  defaultSessionTimeoutHours,
+		PersistMode:          "none",
+		PersistModeDirtySecs: defaultPersistModeDirtySecs,
+		ViewImage:            "tab-viewer",
+		ViewPdf:              "tab-pdf-js",
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -489,6 +493,12 @@ func (s *Store) build() (*Config, error) {
 		return nil, fmt.Errorf("invalid config: %w", err)
 	}
 	if err := normalizeSessionTimeout(cfg); err != nil {
+		return nil, err
+	}
+	if err := normalizePersistMode(cfg); err != nil {
+		return nil, err
+	}
+	if err := normalizePersistModeDirtySecs(cfg); err != nil {
 		return nil, err
 	}
 	if len(cfg.Users) == 0 && cfg.Password == "" {
@@ -678,15 +688,17 @@ func parse(data []byte) (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{
-		Branding:            "wede",
-		Port:                "9090",
-		Host:                "127.0.0.1",
-		Defaults:            Defaults{WorkspaceTimeoutSecs: 600},
-		TokenLinkLogin:      "off",
-		RRControl:           "no",
-		SessionTimeoutHours: defaultSessionTimeoutHours,
-		ViewImage:           "tab-viewer",
-		ViewPdf:             "tab-pdf-js",
+		Branding:             "wede",
+		Port:                 "9090",
+		Host:                 "127.0.0.1",
+		Defaults:             Defaults{WorkspaceTimeoutSecs: 600},
+		TokenLinkLogin:       "off",
+		RRControl:            "no",
+		SessionTimeoutHours:  defaultSessionTimeoutHours,
+		PersistMode:          "none",
+		PersistModeDirtySecs: defaultPersistModeDirtySecs,
+		ViewImage:            "tab-viewer",
+		ViewPdf:              "tab-pdf-js",
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -694,6 +706,12 @@ func parse(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("invalid wede.config.yaml: %w", err)
 	}
 	if err := normalizeSessionTimeout(cfg); err != nil {
+		return nil, err
+	}
+	if err := normalizePersistMode(cfg); err != nil {
+		return nil, err
+	}
+	if err := normalizePersistModeDirtySecs(cfg); err != nil {
 		return nil, err
 	}
 	if err := normalizeTokenLinkLogin(cfg); err != nil {
@@ -721,6 +739,33 @@ func normalizeSessionTimeout(cfg *Config) error {
 	maxHours := int((1<<63 - 1) / int64(time.Hour))
 	if cfg.SessionTimeoutHours < 1 || cfg.SessionTimeoutHours > maxHours {
 		return fmt.Errorf("session_timeout_hours must be between 1 and %d", maxHours)
+	}
+	return nil
+}
+
+func normalizePersistMode(cfg *Config) error {
+	cfg.PersistMode = strings.ToLower(strings.TrimSpace(cfg.PersistMode))
+	if cfg.PersistMode == "" {
+		cfg.PersistMode = "none"
+	}
+	switch cfg.PersistMode {
+	case "none", "tmux", "screen":
+		return nil
+	default:
+		return fmt.Errorf("persist_mode must be one of: none, tmux, screen")
+	}
+}
+
+const defaultPersistModeDirtySecs = 300
+const minPersistModeDirtySecs = 20
+
+func normalizePersistModeDirtySecs(cfg *Config) error {
+	if cfg.PersistModeDirtySecs == 0 {
+		cfg.PersistModeDirtySecs = defaultPersistModeDirtySecs
+	}
+	maxSeconds := int((1<<63 - 1) / int64(time.Second))
+	if cfg.PersistModeDirtySecs < minPersistModeDirtySecs || cfg.PersistModeDirtySecs > maxSeconds {
+		return fmt.Errorf("persist_mode_dirty_secs must be between %d and %d", minPersistModeDirtySecs, maxSeconds)
 	}
 	return nil
 }

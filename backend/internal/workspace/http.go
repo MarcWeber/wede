@@ -310,7 +310,7 @@ func (m *Manager) HandleTabSessionList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.URL.Query().Get("context")
-	key := tabStateKey(id, ctx, r.URL.Query().Get("dir"))
+	key := m.tabSessionKeyForWorkspace(id, ctx, r.URL.Query().Get("dir"))
 	// Build a richer map from the presence roster for connected members.
 	type memberInfo struct {
 		username string
@@ -361,7 +361,7 @@ func (m *Manager) HandleTabSessionGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tab session not found"})
 		return
 	}
-	key := tabStateKey(id, r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
+	key := m.tabSessionKeyForWorkspace(id, r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
 	st := store.Get(key, name)
 	if st == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tab session not found"})
@@ -397,8 +397,12 @@ func (m *Manager) HandleTabSessionPut(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tab sessions disabled"})
 		return
 	}
-	key := tabStateKey(id, r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
-	st := store.Put(key, name, body)
+	key := m.tabSessionKeyForWorkspace(id, r.URL.Query().Get("context"), r.URL.Query().Get("dir"))
+	st, err := store.Put(key, name, body)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not persist tab session"})
+		return
+	}
 
 	// Broadcast the updated file-tab list to connected peers so SessionTabs
 	// refreshes in real time without waiting for the client WebSocket message.
@@ -458,8 +462,11 @@ func (m *Manager) HandleTabSessionDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.URL.Query().Get("context")
-	key := tabStateKey(id, ctx, r.URL.Query().Get("dir"))
-	store.Delete(key, name)
+	key := m.tabSessionKeyForWorkspace(id, ctx, r.URL.Query().Get("dir"))
+	if _, err := store.Delete(key, name); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not persist tab session"})
+		return
+	}
 	if rm, ok := m.Get(id); ok {
 		rm.Presence().KickTabViewState(ctx, name)
 	}

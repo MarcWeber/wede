@@ -35,6 +35,8 @@ and run `wede` from any subdirectory of it, and it will still be found.
 | `users` | `map[string]string` | `{}` | — | Per-user passwords. When non-empty, each user signs in with their own entry; the legacy `password` is ignored. |
 | `min_password_chars` | `int` | `12` | — | Minimum length for plaintext `password`/`users` values. `0` disables the check. `sha256:` entries are skipped. |
 | `session_timeout_hours` | `int` | `24` | — | Absolute login-session lifetime from creation, not an idle timeout. |
+| `persist_mode` | `string` | `none` | — | Terminal driver: `none` (regular PTY), `tmux`, or `screen` (reattach named shells across Wede restarts). |
+| `persist_mode_dirty_secs` | `int` | `300` | — | Seconds a changed tab-layout snapshot may remain dirty before it is written; minimum `20`. |
 | `token_link_login` | `string` | `off` | — | Allow file-backed login links: `remove` consumes the token file, `keep` allows reuse, `off` disables this feature. |
 | `rrcontrol` | `string` | `no` | — | Enable rrweb remote access: `no` permits teacher viewing only, `ask` asks the connected page for consent, `yes` permits control, `off` disables the feature. |
 | `teachers` | `string[]` | `[]` | — | Usernames allowed to start a forced-follow “Lead the rest” session. |
@@ -121,6 +123,32 @@ Default `24`. This is the absolute lifetime of a login session from when it is
 created; activity does not extend it. Set a positive number of hours to change
 the lifetime. Existing sessions are checked against the configured duration,
 including after a hot config reload.
+
+## `persist_mode`
+
+Default `none` keeps the existing in-memory PTY behavior. Set this to `tmux` or
+`screen` to run terminal shells inside named multiplexer sessions. The selected
+program must be installed and available on the Wede server's `PATH`; Wede and
+the multiplexer must run as the same operating-system user. On reconnect Wede
+reattaches to the named shell, creating it only if it no longer exists. Closing
+a terminal explicitly kills its multiplexer session, while shutting down or
+restarting Wede detaches its clients and leaves the shell running.
+
+Wede derives bounded names from the workspace, collaboration context, directory,
+and terminal ID, with a hash to disambiguate similar names. Layout snapshots are
+stored atomically in `~/.wede/tab-sessions.json` and rewritten only when their
+serialized content changes. After restart, reopen the same workspace/session to
+restore its saved layout and reconnect to its terminals; active workspace
+sessions themselves are not restored automatically.
+
+`persist_mode_dirty_secs` controls how long a changed tab-layout snapshot stays
+dirty before the latest state is written to `~/.wede/tab-sessions.json`. The
+timer starts with the first change in a dirty interval; later changes are
+included in that write without restarting the timer. The default is `300`
+seconds (five minutes), and the minimum accepted value is `20` seconds, which
+is useful for testing. A graceful server shutdown flushes pending snapshots
+immediately. This setting can be hot-reloaded with a
+`--configs persist_mode_dirty_secs:hot:...` layer.
 
 ## `token_link_login`
 

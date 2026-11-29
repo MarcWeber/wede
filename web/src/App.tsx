@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth } from './hooks/useAuth'
-import { useWorkspaces, urlCustomDirectory, urlCollabContext, urlTabViewState } from './hooks/useWorkspaces'
+import { useWorkspaces, urlCustomDirectory, urlCollabContext, urlTabViewState, urlWorkspaceTarget } from './hooks/useWorkspaces'
 import Logo from './components/Logo'
 import Login from './components/Login'
 import IDE from './components/IDE'
@@ -46,10 +46,24 @@ function createRRControlTabID(): string {
   }
 }
 
+function setWorkspaceLinkContext(context: string | null) {
+  if (!context) return
+  const params = new URLSearchParams(window.location.search)
+  if (params.has('collab_context')) return
+  params.set('collab_context', context)
+  const qs = params.toString()
+  history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash)
+}
+
 function App() {
-  const { token, username, role, teacher, guest, debug, login, loginWithToken, loginAnonymous, logout, redeem, error, remaining, authFetch, updateUsername } = useAuth()
-  const workspacesApi = useWorkspaces(token, authFetch)
-  const { createWorkspace, setActiveWorkspaceId, workspaces } = workspacesApi
+  const { token, username, role, teacher, guest, debug, login, loginWithToken, loginAnonymous, logout, logoutAndWait, redeem, error, remaining, authFetch, updateUsername } = useAuth()
+  const [loginLinkPending, setLoginLinkPending] = useState(() => !!new URLSearchParams(window.location.search).get('login_token'))
+  const [showWorkspaceChooserAfterLoginLink, setShowWorkspaceChooserAfterLoginLink] = useState(false)
+  const workspacesApi = useWorkspaces(loginLinkPending ? null : token, authFetch, showWorkspaceChooserAfterLoginLink)
+  const { createWorkspace, setActiveWorkspaceId, workspaces, sessions, templates, ready: workspacesReady, createSession } = workspacesApi
+  const [workspaceLinkTarget] = useState(urlWorkspaceTarget)
+  const [workspaceLinkHandled, setWorkspaceLinkHandled] = useState(() => !workspaceLinkTarget)
+  const workspaceLinkStarted = useRef(false)
   const activeWs = workspaces.find((w) => w.id === workspacesApi.activeWorkspaceId)
   // collab_context defaults to the workspace name, matching the chooser and the
   // server-side session key. Without this the chooser would list states under
@@ -95,9 +109,9 @@ function App() {
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (token) void fetchWorkspace()
+    if (token && !loginLinkPending) void fetchWorkspace()
     else setLoading(false)
-  }, [token, fetchWorkspace])
+  }, [token, fetchWorkspace, loginLinkPending])
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Exchange link credentials immediately, then remove them from browser
@@ -107,11 +121,17 @@ function App() {
     const loginToken = params.get('login_token')
     if (loginToken) {
       const name = params.get('user') || ''
+      const needsWorkspaceChoice = !params.get('workspace')?.trim()
       params.delete('login_token')
       params.delete('user')
       const qs = params.toString()
       history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash)
-      void loginWithToken(loginToken, name)
+      void (async () => {
+        if (token && username.trim() !== name.trim()) await logoutAndWait()
+        const loggedIn = await loginWithToken(loginToken, name)
+        if (loggedIn && needsWorkspaceChoice) setShowWorkspaceChooserAfterLoginLink(true)
+        setLoginLinkPending(false)
+      })()
       return
     }
 
@@ -121,7 +141,7 @@ function App() {
     const qs = params.toString()
     history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash)
     redeem(invite).catch(() => {})
-  }, [loginWithToken, redeem])
+  }, [loginWithToken, redeem, token, username, logoutAndWait])
 
   // Custom directories are opt-in per deployment. The flag also gates the
   // WorkspaceSwitcher's manual path entry.
@@ -231,6 +251,39 @@ function App() {
   }, [workspacesApi.ready, allowCustomDirectory, openDirectoryAsWorkspace])
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  useEffect(() => {
+    if (loginLinkPending || !token || !workspacesReady || !workspaceLinkTarget || workspaceLinkStarted.current) return
+    workspaceLinkStarted.current = true
+
+    const activeSession = sessions.find((session) => session.id === workspaceLinkTarget.value)
+    if (activeSession) {
+      setWorkspaceLinkContext(workspaceLinkTarget.context)
+      setActiveWorkspaceId(activeSession.id)
+      setWorkspaceLinkHandled(true)
+      return
+    }
+
+    const template = templates.find((entry) => entry.name === workspaceLinkTarget.template)
+    if (!template) {
+      setActiveWorkspaceId(null)
+      setWorkspaceLinkHandled(true)
+      return
+    }
+
+    const existing = sessions.find((session) => session.template === template.name)
+    void (async () => {
+      try {
+        const session = existing || await createSession(template.name, '')
+        setWorkspaceLinkContext(workspaceLinkTarget.context)
+        setActiveWorkspaceId(session.id)
+      } catch {
+        setActiveWorkspaceId(null)
+      } finally {
+        setWorkspaceLinkHandled(true)
+      }
+    })()
+  }, [loginLinkPending, token, workspacesReady, sessions, templates, createSession, workspaceLinkTarget, setActiveWorkspaceId])
+
   if (!token) {
     return (
       <Login
@@ -249,7 +302,8 @@ function App() {
   // Wait for the workspace list before deciding what to show. The ui-config
   // flag is needed first so ?workspace=directory: links can resolve without
   // flashing the chooser.
-  if (loading || !workspacesApi.ready || allowCustomDirectory === null || rrControlMode === null || resolvingCustomDir || claim === 'checking') {
+  if (loading || !workspacesApi.ready || allowCustomDirectory === null || rrControlMode === null || resolvingCustomDir ||
+      (workspaceLinkTarget && !workspaceLinkHandled) || claim === 'checking') {
     return (
       <div className="min-h-screen bg-bg-tertiary flex items-center justify-center">
         <div className="animate-fade-in text-center">
