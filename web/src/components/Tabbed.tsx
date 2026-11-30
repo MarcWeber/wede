@@ -36,6 +36,7 @@ export interface TabbedProps {
   onDropViewMode?: (id: string, mode: string, nearId?: string, after?: boolean) => void
   onDragCancelViewMode?: () => void
   onCopyLocation?: (ids: string[]) => void
+  getTabMenuItems?: (tab: TabbedItem) => MenuEntry[]
 }
 
 // Tabbed — one reusable tab strip for the main center container and for each
@@ -44,7 +45,7 @@ export default function Tabbed({
   tabs, active, lockedIds = [], size = 'normal', multilineSwipe = false, dropMode, dropActive = false, className = '', onBackgroundPointerDown,
   onActivate, onClose, onCloseSelected, onHideSelected, onToggleLock, onSetViewMode,
   onReorder, onDragAway, onDragDetach, onDropViewMode, onDragCancelViewMode,
-  onCopyLocation,
+  onCopyLocation, getTabMenuItems,
 }: TabbedProps) {
   const small = size === 'small'
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -271,6 +272,7 @@ export default function Tabbed({
         const targets = selected.size > 0 ? Array.from(selected) : [tab.id]
         const allTargets = tabs.map((t) => t.id)
         const menu: MenuEntry[] = [
+          ...(getTabMenuItems?.(tab) ?? []),
           {
             key: 'closeSplit',
             kind: 'split',

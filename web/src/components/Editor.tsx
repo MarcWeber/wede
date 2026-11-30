@@ -15,12 +15,13 @@ import {
 import { tags } from '@lezer/highlight'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { languageServerPlugin } from 'codemirror-languageserver'
-import { searchKeymap, highlightSelectionMatches } from '@codemirror/search'
+import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search'
 import { showMinimap, type MinimapConfig } from '@replit/codemirror-minimap'
 import * as Y from 'yjs'
 import { yCollab } from 'y-codemirror.next'
 import { useTheme } from '../hooks/useTheme'
-import { Code } from 'lucide-react'
+import { Code, Minus, Plus, Search } from 'lucide-react'
+import BreadcrumbsExtraBar from './BreadcrumbsExtraBar'
 
 import { javascript } from '@codemirror/lang-javascript'
 import { html } from '@codemirror/lang-html'
@@ -244,6 +245,7 @@ export interface EditorProps {
   onSave: () => void
   onCursorChange?: (pos: CursorPos) => void
   settings?: EditorSettings
+  onEditorSettingsChange?: (patch: Partial<EditorSettings>) => void
   lspExtension?: (Extension | StateField<string>)[] | null
   onRegisterActions?: (actions: EditorActions) => void
   onDefinition?: (uri: string, line: number, col: number) => void
@@ -257,7 +259,7 @@ export interface EditorProps {
   initialCursor?: { line: number; col: number }
 }
 
-export default function Editor({ file, content, onChange, onSave, onCursorChange, settings = {} as EditorSettings, lspExtension = null, onRegisterActions, onDefinition, collab = null, editable = true, breakpoints = [], onToggleBreakpoint, stopLine = null, following = false, initialCursor }: EditorProps) {
+export default function Editor({ file, content, onChange, onSave, onCursorChange, settings = {} as EditorSettings, onEditorSettingsChange, lspExtension = null, onRegisterActions, onDefinition, collab = null, editable = true, breakpoints = [], onToggleBreakpoint, stopLine = null, following = false, initialCursor }: EditorProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
@@ -293,7 +295,10 @@ export default function Editor({ file, content, onChange, onSave, onCursorChange
 
   // Register editor actions (goToLine) with the parent IDE.
   useEffect(() => {
-    onRegisterActions?.({ goToLine: () => setShowGoToLine(true) })
+    onRegisterActions?.({
+      goToLine: () => setShowGoToLine(true),
+      openSearch: () => { if (viewRef.current) openSearchPanel(viewRef.current) },
+    })
   }, [onRegisterActions])
 
   // Go to definition across files. codemirror-languageserver only moves the
@@ -607,8 +612,31 @@ export default function Editor({ file, content, onChange, onSave, onCursorChange
   }
 
   return (
-    <div className={`relative h-full overflow-hidden${following ? ' cm-following' : ''}`}>
-      <div ref={containerRef} className="h-full overflow-hidden" />
+    <div className={`relative h-full flex flex-col overflow-hidden${following ? ' cm-following' : ''}`}>
+      <BreadcrumbsExtraBar path={file.rel || file.name}>
+        <button
+          type="button"
+          aria-pressed={settings.wordWrap ?? false}
+          onClick={() => onEditorSettingsChange?.({ wordWrap: !(settings.wordWrap ?? false) })}
+          className={`shrink-0 rounded px-2 py-1 text-[10px] ${settings.wordWrap ? 'text-accent' : 'text-text-secondary hover:bg-bg-hover'}`}
+        >
+          Line wrap: {settings.wordWrap ? 'on' : 'off'}
+        </button>
+        <div className="flex shrink-0 items-center gap-1 text-text-secondary">
+          <span className="text-[10px]">Font</span>
+          <button type="button" aria-label="Decrease editor font size" disabled={(settings.fontSize ?? 13) <= 10} onClick={() => onEditorSettingsChange?.({ fontSize: Math.max(10, (settings.fontSize ?? 13) - 1) })} className="rounded p-1 hover:bg-bg-hover disabled:opacity-40">
+            <Minus className="w-3 h-3" />
+          </button>
+          <span className="w-5 text-center font-mono text-[10px]">{settings.fontSize ?? 13}</span>
+          <button type="button" aria-label="Increase editor font size" disabled={(settings.fontSize ?? 13) >= 24} onClick={() => onEditorSettingsChange?.({ fontSize: Math.min(24, (settings.fontSize ?? 13) + 1) })} className="rounded p-1 hover:bg-bg-hover disabled:opacity-40">
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+        <button type="button" onClick={() => { if (viewRef.current) openSearchPanel(viewRef.current) }} className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] text-text-secondary hover:bg-bg-hover" title="Search in file">
+          <Search className="w-3 h-3" /> Search
+        </button>
+      </BreadcrumbsExtraBar>
+      <div ref={containerRef} className="flex-1 min-h-0 overflow-hidden" />
       {showGoToLine && (
         <GoToLineWidget
           viewRef={viewRef}

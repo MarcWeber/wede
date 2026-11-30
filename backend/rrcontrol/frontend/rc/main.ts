@@ -1,5 +1,7 @@
 // Remote-control console: lists connected pages and opens a live rrweb viewer.
 
+import { debugLog, initLogging } from '../log';
+
 type ClientInfo = {
   id: string;
   tab_id: string;
@@ -21,6 +23,8 @@ type WatchStats = {
   viewerDown: number;
   compressed: boolean;
 };
+
+initLogging((window as any).__rrwRemoteLogging === true);
 
 const el = {
   connState: document.getElementById('conn-state') as HTMLElement,
@@ -56,6 +60,7 @@ let viewerGen = 0;
 let pendingEvents: any[] = [];
 let requestedWatchStarted = false;
 let rewatchSelectedOnList = false;
+let controlSequence = 0;
 let authToken = '';
 
 function socketUrl(): string {
@@ -67,6 +72,25 @@ function socketUrl(): string {
 }
 
 function send(msg: unknown): void {
+  const control = msg && typeof msg === 'object' && (msg as any).type === 'control'
+    ? (msg as any).control
+    : null;
+  if (control) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      console.warn('[rrweb-remote-access] Control event not sent: WebSocket is not open', {
+        control,
+        readyState: ws?.readyState ?? 'disconnected',
+      });
+      return;
+    }
+    try {
+      ws.send(JSON.stringify(msg));
+      debugLog('[rrweb-remote-access] Control event sent to WebSocket', control);
+    } catch (error) {
+      console.error('[rrweb-remote-access] Failed to send control event', { control, error });
+    }
+    return;
+  }
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
@@ -95,6 +119,12 @@ function connect(): void {
   };
 
   ws.onclose = (event) => {
+    debugLog('[rrweb-remote-access] viewer socket closed', {
+      code: event.code,
+      reason: event.reason,
+      wasClean: event.wasClean,
+      target: selected || null,
+    });
     const detail = `code ${event.code}${event.reason ? `: ${event.reason}` : ''}`;
     setConn(authToken ? `reconnecting… (${detail})` : `disconnected (${detail})`);
     rewatchSelectedOnList = !!selected;
@@ -177,8 +207,22 @@ function handle(msg: any): void {
       break;
     case 'rrweb':
       if (msg.event) {
-        if (viewer) viewer.addEvent(msg.event);
-        else pendingEvents.push(msg.event);
+        const event = msg.event;
+        const data = event.data || {};
+        debugLog('[rrweb-remote-access] rrweb recv', {
+          type: event.type,
+          timestamp: event.timestamp,
+          source: data.source,
+          texts: Array.isArray(data.texts) ? data.texts.length : undefined,
+          attributes: Array.isArray(data.attributes) ? data.attributes.length : undefined,
+          adds: Array.isArray(data.adds) ? data.adds.length : undefined,
+          removes: Array.isArray(data.removes) ? data.removes.length : undefined,
+          snapshotRoot: data.node?.id,
+          id: typeof data.id === 'number' ? data.id : undefined,
+          viewerReady: !!viewer,
+        }, event);
+        if (viewer) viewer.addEvent(event);
+        else pendingEvents.push(event);
       }
       break;
     case 'stats':
@@ -186,6 +230,9 @@ function handle(msg: any): void {
       break;
     case 'control-denied':
       setStatus('Control is disabled by server policy.');
+      break;
+    case 'control-result':
+      debugLog('[rrweb-remote-access] control result from page', msg.result);
       break;
   }
 }
@@ -208,7 +255,10 @@ async function onWatchStarted(msg: any): Promise<void> {
     if (gen !== viewerGen) return;
     viewer = mod.createViewer(el.viewer, {
       canControl,
-      onControl: (control) => send({ type: 'control', control }),
+      onControl: (control) => send({
+        type: 'control',
+        control: { ...control, requestId: ++controlSequence },
+      }),
     });
     for (const event of pendingEvents) viewer.addEvent(event);
     pendingEvents = [];

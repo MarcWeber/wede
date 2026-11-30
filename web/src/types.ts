@@ -205,10 +205,10 @@ export interface ExplorerActions {
   collapseAll?: () => void
 }
 
-// Actions a mounted <Editor> registers with the parent IDE (currently just
-// Ctrl+G "go to line").
+// Actions a mounted <Editor> registers with the parent IDE.
 export interface EditorActions {
   goToLine: () => void
+  openSearch: () => void
 }
 
 // Which DAP-capable languages are available server-side, keyed by language id

@@ -1,5 +1,6 @@
 // Lazy chunk: rrweb replayer + remote-control event capture.
 import { Replayer } from 'rrweb';
+import { debugLog, loggingEnabled } from '../log';
 
 export type Viewer = {
   addEvent(event: any): void;
@@ -14,13 +15,32 @@ export function createViewer(
   const replayer = new Replayer([], {
     root,
     liveMode: true,
-    pauseAnimation: false,
+    useVirtualDom: false,
     mouseTail: false,
-    showDebug: false,
-    showWarning: false,
+    showDebug: loggingEnabled(),
+    showWarning: loggingEnabled(),
+    logger: {
+      log: (...args: any[]) => {
+        if (!loggingEnabled()) return;
+        if (args.some((arg) => typeof arg === 'string' && arg.includes('not found'))) {
+          console.error('target not found', ...args);
+        } else {
+          console.log(...args);
+        }
+      },
+      warn: (...args: any[]) => {
+        if (!loggingEnabled()) return;
+        if (args.some((arg) => typeof arg === 'string' && arg.includes('not found'))) {
+          console.error('target not found', ...args);
+        } else {
+          console.warn(...args);
+        }
+      },
+    },
   });
   replayer.startLive();
   replayer.enableInteract();
+  (window as any).__rrwebReplayer = replayer;
 
   let capture: AbortController | null = null;
 
@@ -37,7 +57,72 @@ export function createViewer(
     attachControlCapture(replayer, win, opts.onControl, ac.signal);
   };
 
-  replayer.on('fullsnapshot-rebuilded', attach);
+  // rrweb sometimes removes the dialog's `open` attribute before it removes
+  // the modal/top-layer state. The clone then looks closed but still makes the
+  // rest of the replay document inert, so subsequent clicks never hit the page.
+  // A real close() is a no-op once `open` is already false; show()+close()
+  // clears the stale top layer.
+  const dialogStates = () => {
+    const doc = replayer.iframe.contentDocument;
+    if (!doc) return [];
+    return Array.from(doc.querySelectorAll('dialog')).map((node) => {
+      const dialog = node as HTMLDialogElement;
+      return {
+        id: dialog.id || null,
+        open: dialog.open,
+        modal: dialog.matches(':modal'),
+        display: getComputedStyle(dialog).display,
+      };
+    });
+  };
+  const fixStaleModals = () => {
+    const doc = replayer.iframe.contentDocument;
+    if (!doc) return;
+    for (const node of Array.from(doc.querySelectorAll('dialog'))) {
+      const dialog = node as HTMLDialogElement;
+      if (dialog.open || !dialog.matches(':modal')) continue;
+      try {
+        dialog.show();
+        dialog.close();
+        debugLog('[rrweb-remote-access] cleared stale dialog', dialog.id || null);
+      } catch (error) {
+        console.error('[rrweb-remote-access] stale dialog fix failed', {
+          id: dialog.id || null,
+          error: String(error),
+        });
+      }
+    }
+  };
+  const onEventCast = (event: any) => {
+    if (event?.type !== 3 || event.data?.source !== 0) return;
+    const doc = replayer.iframe.contentDocument;
+    const counter = doc?.getElementById('counter')?.textContent ?? null;
+    const data = event.data || {};
+    debugLog('[rrweb-remote-access] mutation cast', JSON.stringify({
+      ts: event.timestamp,
+      counter,
+      texts: (data.texts || []).map((x: any) => x.id),
+      attrs: (data.attributes || []).map((x: any) => x.id),
+      adds: (data.adds || []).map((x: any) => ({ parentId: x.parentId, id: x.node?.id, text: x.node?.textContent })),
+      removes: (data.removes || []).map((x: any) => ({ parentId: x.parentId, id: x.id })),
+    }));
+    const before = dialogStates();
+    if (before.length) debugLog('[rrweb-remote-access] dialogs before mutation fix', JSON.stringify(before));
+    fixStaleModals();
+    const after = dialogStates();
+    if (after.length) debugLog('[rrweb-remote-access] dialogs after mutation fix', JSON.stringify(after));
+  };
+
+  replayer.on('fullsnapshot-rebuilded', (event: any) => {
+    const doc = replayer.iframe.contentDocument;
+    debugLog('[rrweb-remote-access] fullsnapshot rebuilt', JSON.stringify({
+      ts: event?.timestamp,
+      counter: doc?.getElementById('counter')?.textContent ?? null,
+      mirrorCounter: replayer.getMirror().getNode(304)?.textContent ?? null,
+    }));
+    attach();
+  });
+  replayer.on('event-cast', onEventCast);
   attach();
 
   return {
@@ -47,6 +132,7 @@ export function createViewer(
     destroy() {
       capture?.abort();
       replayer.off('fullsnapshot-rebuilded', attach);
+      replayer.off('event-cast', onEventCast);
       try {
         replayer.destroy();
       } catch {
@@ -77,6 +163,38 @@ function attachControlCapture(
 ): void {
   const opts = { capture: true, signal };
 
+  // Pointer down/up must be real separate events, not a click. Otherwise a
+  // press-and-hold handler on the real page sees down+up immediately and never
+  // reaches its hold threshold. Remember the down target so the up still goes
+  // to that element even if the mouse left it (native pointer capture would).
+  const pressed = new Map<number, number | undefined>();
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
+    win.addEventListener(
+      type,
+      (e) => {
+        const pe = e as PointerEvent;
+        let id = nodeId(replayer, pe.target);
+        if (type === 'pointerdown') {
+          pressed.set(pe.pointerId, id);
+        } else {
+          id = pressed.get(pe.pointerId) ?? id;
+          pressed.delete(pe.pointerId);
+        }
+        send({
+          kind: type,
+          id,
+          x: pe.clientX,
+          y: pe.clientY,
+          button: pe.button,
+          buttons: pe.buttons,
+          pointerId: pe.pointerId,
+          pointerType: pe.pointerType,
+        });
+      },
+      opts,
+    );
+  }
+
   win.addEventListener(
     'click',
     (e) => {
@@ -95,6 +213,39 @@ function attachControlCapture(
     },
     opts,
   );
+
+  for (const type of ['dragstart', 'dragenter', 'dragover', 'dragleave', 'drop', 'dragend']) {
+    win.addEventListener(
+      type,
+      (e) => {
+        const de = e as DragEvent;
+        // The replay iframe suppresses page scripts, so its drop targets cannot
+        // cancel dragover themselves to signal that they accept a drop.
+        if (type === 'dragover') de.preventDefault();
+        const transfer = de.dataTransfer;
+        const data: Record<string, string> = {};
+        if (type === 'dragstart' && transfer) {
+          for (const format of Array.from(transfer.types)) {
+            try {
+              data[format] = transfer.getData(format);
+            } catch {
+              /* some data-transfer formats are not readable */
+            }
+          }
+        }
+        send({
+          kind: type,
+          id: nodeId(replayer, de.target),
+          x: de.clientX,
+          y: de.clientY,
+          data,
+          effectAllowed: transfer?.effectAllowed,
+          dropEffect: transfer?.dropEffect,
+        });
+      },
+      { signal },
+    );
+  }
 
   const sendValue = (e: Event, kind: string) => {
     const t = e.target as any;

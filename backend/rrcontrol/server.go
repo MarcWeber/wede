@@ -2,6 +2,7 @@ package rrcontrol
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -36,7 +37,7 @@ func New(options Options) (*Server, error) {
 		enabled := true
 		compress = &enabled
 	}
-	cfg := &Config{Control: control, Compress: compress}
+	cfg := &Config{Control: control, Compress: compress, Logging: options.Logging}
 	return &Server{
 		cfg:          cfg,
 		hub:          NewHub(cfg),
@@ -67,6 +68,13 @@ func (s *Server) SetControlMode(mode string) error {
 	return nil
 }
 
+// SetLogging toggles verbose diagnostics, suitable for a config hot reload.
+func (s *Server) SetLogging(enabled bool) {
+	s.hub.mu.Lock()
+	s.cfg.Logging = enabled
+	s.hub.mu.Unlock()
+}
+
 func (s *Server) enabled() bool {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
@@ -88,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/remote-control", s.page("web/remote-control.html"))
 	mux.HandleFunc("/test-page", s.page("web/test-page.html"))
 	mux.HandleFunc("/script.js", s.serveLoader)
+	mux.HandleFunc("/config.js", s.serveClientConfig)
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -147,6 +156,7 @@ const loaderJS = `(function () {
     var value = params.get(key);
     if (value) mod.searchParams.set(key, value);
   }
+  if (%t) mod.searchParams.set('logging', '1');
   var tag = document.createElement('script');
   tag.type = 'module';
   tag.src = mod.href;
@@ -163,9 +173,25 @@ func (s *Server) serveLoader(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	s.hub.mu.Lock()
+	logging := s.cfg.Logging
+	s.hub.mu.Unlock()
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write([]byte(loaderJS))
+	_, _ = fmt.Fprintf(w, loaderJS, logging)
+}
+
+func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.hub.mu.Lock()
+	logging := s.cfg.Logging
+	s.hub.mu.Unlock()
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = fmt.Fprintf(w, "window.__rrwRemoteLogging = %t;\n", logging)
 }
 
 func (s *Server) supportHandler(next http.Handler) http.Handler {

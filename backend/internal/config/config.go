@@ -73,6 +73,7 @@ type Config struct {
 	Defaults             Defaults                   `json:"defaults,omitempty"`
 	TokenLinkLogin       string                     `json:"token_link_login,omitempty"`
 	RRControl            string                     `json:"rrcontrol,omitempty"`
+	RRControlLogging     bool                       `json:"rrcontrol_logging,omitempty"`
 	SessionTimeoutHours  int                        `json:"session_timeout_hours,omitempty"`
 	PersistMode          string                     `json:"persist_mode,omitempty"`
 	PersistModeDirtySecs int                        `json:"persist_mode_dirty_secs,omitempty"`
@@ -255,7 +256,7 @@ type Layer struct {
 }
 
 var validKeys = map[string]bool{
-	"all": true, "users": true, "teachers": true, "workspaces": true, "defaults": true, "rrcontrol": true, "persist_mode": true, "persist_mode_dirty_secs": true,
+	"all": true, "users": true, "teachers": true, "workspaces": true, "defaults": true, "rrcontrol": true, "rrcontrol_logging": true, "persist_mode": true, "persist_mode_dirty_secs": true,
 }
 
 // ParseLayerSpec parses "users,teachers:hot:foo.yaml". The source may itself
@@ -271,7 +272,7 @@ func ParseLayerSpec(spec string) (Layer, error) {
 	}
 	for _, k := range keys {
 		if !validKeys[k] {
-			return Layer{}, fmt.Errorf("invalid config key %q (want all|users|teachers|workspaces|defaults|rrcontrol|persist_mode|persist_mode_dirty_secs)", k)
+			return Layer{}, fmt.Errorf("invalid config key %q (want all|users|teachers|workspaces|defaults|rrcontrol|rrcontrol_logging|persist_mode|persist_mode_dirty_secs)", k)
 		}
 	}
 	mode := strings.ToLower(strings.TrimSpace(parts[1]))

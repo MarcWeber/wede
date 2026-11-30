@@ -39,6 +39,12 @@
   dialog::backdrop { background:rgba(20,30,60,.4); }
   .feed { max-height:150px; overflow:auto; font:12px/1.6 ui-monospace,monospace; background:#0f1729; color:#9fe3b0; border-radius:9px; padding:10px; }
   label.check { display:flex; gap:8px; align-items:center; }
+  .drag-item { margin-bottom:10px; padding:10px 12px; border-radius:9px; background:#2f81f7; color:#fff; cursor:grab; user-select:none; }
+  .drag-item:active { cursor:grabbing; }
+  .drop-zone { min-height:74px; padding:10px; border:2px dashed #aab5ca; border-radius:9px; display:grid; place-items:center; gap:8px; color:#7a8499; text-align:center; }
+  .drop-zone.over { border-color:#2f81f7; background:#eef3ff; }
+  .drop-zone.dropped { border-style:solid; color:var(--ink); }
+  .hold-button { width:100%; touch-action:none; user-select:none; }
 </style>
 </head>
 <body>
@@ -96,6 +102,21 @@
       <option>sleepy</option>
     </select>
     <div class="mirror" id="mood-out">mood: happy</div>
+  </section>
+
+  <section class="card">
+    <h2>Drag &amp; drop</h2>
+    <p class="muted">Drag the blue item into the drop zone.</p>
+    <div class="drag-item" id="drag-item" draggable="true">Drag me</div>
+    <div class="drop-zone" id="drop-zone">Drop the item here</div>
+    <button id="reset-drag" class="ghost" style="margin-top:10px">Reset</button>
+  </section>
+
+  <section class="card">
+    <h2>Long press</h2>
+    <p class="muted">Press and hold the button for 700 ms.</p>
+    <button id="long-press" class="hold-button">Press and hold</button>
+    <div class="mirror" id="long-press-status" aria-live="polite">Waiting for a press.</div>
   </section>
 
   <section class="card">
@@ -200,6 +221,65 @@
     $('mood-out').textContent = 'mood: ' + $('mood').value;
     log('mood changed');
   });
+
+  const dragItem = $('drag-item');
+  const dropZone = $('drop-zone');
+  dragItem.addEventListener('dragstart', (event) => {
+    event.dataTransfer.setData('text/plain', dragItem.id);
+    event.dataTransfer.effectAllowed = 'move';
+    log('drag started');
+  });
+  dropZone.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    dropZone.classList.add('over');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+  dropZone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    dropZone.classList.remove('over');
+    if (event.dataTransfer.getData('text/plain') !== dragItem.id) return;
+    dropZone.classList.add('dropped');
+    dropZone.appendChild(dragItem);
+    log('item dropped');
+  });
+  $('reset-drag').addEventListener('click', () => {
+    dropZone.parentElement.insertBefore(dragItem, dropZone);
+    dropZone.classList.remove('dropped', 'over');
+    dropZone.textContent = 'Drop the item here';
+    log('drag-and-drop reset');
+  });
+
+  const holdButton = $('long-press');
+  const holdStatus = $('long-press-status');
+  let holdTimer = null;
+  let longPressRecognized = false;
+  holdButton.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || holdTimer !== null) return;
+    longPressRecognized = false;
+    holdStatus.textContent = 'Keep holding…';
+    if (holdButton.setPointerCapture) holdButton.setPointerCapture(event.pointerId);
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      longPressRecognized = true;
+      holdStatus.textContent = 'Long press recognized!';
+      log('long press recognized');
+    }, 700);
+  });
+  function finishHold(cancelled = false) {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      if (cancelled) {
+        holdStatus.textContent = 'Press cancelled.';
+      } else {
+        holdStatus.textContent = 'Release too soon — hold for 700 ms.';
+        log('short press');
+      }
+    }
+  }
+  holdButton.addEventListener('pointerup', () => finishHold());
+  holdButton.addEventListener('pointercancel', () => finishHold(true));
 
   setInterval(() => {
     $('clock').textContent = new Date().toLocaleTimeString();

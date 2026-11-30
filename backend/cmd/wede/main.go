@@ -168,6 +168,7 @@ func main() {
 	authHandler := auth.NewWithSessionTTL(cfg.Password, cfg.SessionTimeout())
 	rrControl, err := rrcontrol.New(rrcontrol.Options{
 		ControlMode:  cfg.RRControl,
+		Logging:      cfg.RRControlLogging,
 		Authenticate: authHandler.Middleware,
 		IsTeacher: func(r *http.Request) bool {
 			return auth.GetRole(r) == auth.RoleOwner || authHandler.IsTeacher(auth.GetUsername(r))
@@ -187,6 +188,7 @@ func main() {
 		if err := rrControl.SetControlMode(c.RRControl); err != nil {
 			log.Printf("rrcontrol config reload: %v", err)
 		}
+		rrControl.SetLogging(c.RRControlLogging)
 		authHandler.SetCredentials(c.Password, c.Users)
 		authHandler.SetSessionTTL(c.SessionTimeout())
 		authHandler.SetTokenLinkLogin(c.TokenLinkLogin, tokenLinkDir)

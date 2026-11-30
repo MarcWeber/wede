@@ -26,6 +26,9 @@ token_link_login: keep
 
 # RR remote-access mode: off, no (watch only), ask (request consent), yes (control).
 rrcontrol: no
+# Verbose diagnostics for rrweb events, viewer replay, and control messages.
+# Off by default; enable temporarily when debugging a synchronization problem.
+rrcontrol_logging: false
 
 # Global owner password (required if "users" is empty).
 # When "users" is configured, each user logs in with their own password.

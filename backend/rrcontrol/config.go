@@ -19,11 +19,15 @@ type Options struct {
 	Authenticate func(next http.Handler) http.Handler
 	// IsTeacher authorizes support connections after Authenticate has run.
 	IsTeacher func(r *http.Request) bool
+	// Logging enables verbose rrweb/control diagnostics on the server and in
+	// the browser console. Off by default.
+	Logging bool
 }
 
 type Config struct {
 	Control  string
 	Compress *bool
+	Logging  bool
 }
 
 func normalizeControlMode(mode string) (string, error) {

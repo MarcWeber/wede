@@ -1,52 +1,11 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { ExternalLink, FileText, Film, type LucideIcon } from 'lucide-react'
+import MediaHeader from './MediaHeader'
 import { useMediaSettings } from '../lib/mediaSettings'
 
 // pdf.js is heavy; keep it (and its worker) in a separate chunk that is only
 // fetched when a PDF is actually displayed.
 const PdfViewer = lazy(() => import('./PdfViewer'))
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-}
-
-function MediaHeader({ icon: Icon, filename, size, href, nameLink = false }: { icon: LucideIcon; filename?: string; size?: number; href?: string; nameLink?: boolean }) {
-  const label = (
-    <>
-      <Icon className="w-3.5 h-3.5 text-text-muted shrink-0" />
-      <span className="font-medium text-text-secondary truncate">{filename}</span>
-      {size != null && <span className="text-text-muted opacity-60 shrink-0">{formatBytes(size)}</span>}
-    </>
-  )
-  return (
-    <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-bg-secondary text-[11px] shrink-0">
-      {nameLink && href ? (
-        <a
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-2 min-w-0 hover:underline"
-          title="Open in external tab"
-        >
-          {label}
-        </a>
-      ) : label}
-      {href && (
-        <a
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className="ml-auto flex items-center gap-1 text-accent hover:underline shrink-0"
-          title="Open in external tab"
-        >
-          ext tab <ExternalLink className="w-3 h-3" />
-        </a>
-      )}
-    </div>
-  )
-}
 
 function ExternalLinkButton({ href, children }: { href: string; children?: ReactNode }) {
   return (
@@ -99,39 +58,43 @@ export function PdfPreview({ href, filename, size, forceEmbed = false, target }:
 
   return (
     <div className="h-full flex flex-col bg-bg-primary min-h-0">
-      <MediaHeader icon={FileText} filename={filename} size={size} href={href} nameLink />
-      <div className="flex-1 min-h-0">
-        {effective === 'tab-pdf-js' ? (
-          <Suspense fallback={<div className="h-full flex items-center justify-center text-[12px] text-text-muted">Loading PDF viewer…</div>}>
-            <PdfViewer key={href} href={href} target={target} />
-          </Suspense>
-        ) : effective === 'tab-choose' ? (
-          <div className="h-full flex flex-col items-center justify-center gap-4 p-6 text-center">
-            <p className="text-[12px] text-text-muted">{filename || 'This PDF'}</p>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => setEmbedHref(href)}
-                className="px-3 py-1.5 rounded-md bg-accent text-white text-[12px] font-medium hover:bg-accent-hover transition-colors"
-              >
-                Open here
-              </button>
-              <a
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                className="px-3 py-1.5 rounded-md border border-border text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
-              >
-                Open in external tab
-              </a>
-            </div>
+      {effective === 'tab-pdf-js' ? (
+        <Suspense fallback={<div className="h-full flex items-center justify-center text-[12px] text-text-muted">Loading PDF viewer…</div>}>
+          <PdfViewer key={href} href={href} filename={filename} target={target} />
+        </Suspense>
+      ) : (
+        <>
+          <MediaHeader icon={FileText} filename={filename} size={size} href={href} nameLink />
+          <div className="flex-1 min-h-0">
+            {effective === 'tab-choose' ? (
+              <div className="h-full flex flex-col items-center justify-center gap-4 p-6 text-center">
+                <p className="text-[12px] text-text-muted">{filename || 'This PDF'}</p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEmbedHref(href)}
+                    className="px-3 py-1.5 rounded-md bg-accent text-white text-[12px] font-medium hover:bg-accent-hover transition-colors"
+                  >
+                    Open here
+                  </button>
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-md border border-border text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
+                  >
+                    Open in external tab
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <div className="h-full flex items-center justify-center p-6">
+                <ExternalLinkButton href={href} />
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="h-full flex items-center justify-center p-6">
-            <ExternalLinkButton href={href} />
-          </div>
-        )}
-      </div>
+        </>
+      )}
     </div>
   )
 }

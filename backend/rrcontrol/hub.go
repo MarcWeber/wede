@@ -43,6 +43,7 @@ type client struct {
 	inviteSent bool
 	events     int64
 	payload    int64
+	watchSeq   int64
 }
 
 type Conn struct {
@@ -101,6 +102,7 @@ type inMsg struct {
 	Target   string          `json:"target"`
 	Event    json.RawMessage `json:"event"`
 	Control  json.RawMessage `json:"control"`
+	Result   json.RawMessage `json:"result"`
 	Accepted bool            `json:"accepted"`
 }
 
@@ -382,6 +384,11 @@ func (h *Hub) handleClient(c *Conn, m *inMsg) {
 			return
 		}
 		kind := eventType(m.Event)
+		source := eventSource(m.Event)
+		ts := eventTimestamp(m.Event)
+		if h.cfg.Logging {
+			log.Printf("rrweb event <- client=%s type=%d source=%d ts=%d bytes=%d", c.clientID, kind, source, ts, len(m.Event))
+		}
 		h.mu.Lock()
 		if h.cfg.Control == "off" {
 			h.mu.Unlock()
@@ -413,9 +420,37 @@ func (h *Hub) handleClient(c *Conn, m *inMsg) {
 		}
 		h.mu.Unlock()
 		if len(targets) == 0 {
+			if h.cfg.Logging {
+				log.Printf("rrweb event not forwarded: client=%s type=%d source=%d ts=%d reason=no-watcher", c.clientID, kind, source, ts)
+			}
 			return
 		}
 		payload := map[string]any{"type": "rrweb", "event": json.RawMessage(m.Event)}
+		for _, s := range targets {
+			if h.cfg.Logging {
+				log.Printf("rrweb event -> support: client=%s type=%d source=%d ts=%d bytes=%d", c.clientID, kind, source, ts, len(m.Event))
+			}
+			s.send(payload)
+		}
+	case "control-result":
+		if len(m.Result) == 0 {
+			return
+		}
+		h.mu.Lock()
+		cl := h.clients[c.clientID]
+		if cl == nil || cl.conn != c {
+			// A reloaded page already owns this id; ignore the stale socket.
+			h.mu.Unlock()
+			return
+		}
+		var targets []*Conn
+		for s := range h.supports {
+			if s.target == c.clientID {
+				targets = append(targets, s)
+			}
+		}
+		h.mu.Unlock()
+		payload := map[string]any{"type": "control-result", "result": json.RawMessage(m.Result)}
 		for _, s := range targets {
 			s.send(payload)
 		}
@@ -432,6 +467,28 @@ func eventType(raw json.RawMessage) int {
 		return -1
 	}
 	return ev.Type
+}
+
+func eventSource(raw json.RawMessage) int {
+	var ev struct {
+		Data struct {
+			Source *int `json:"source"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &ev); err != nil || ev.Data.Source == nil {
+		return -1
+	}
+	return *ev.Data.Source
+}
+
+func eventTimestamp(raw json.RawMessage) int64 {
+	var ev struct {
+		Timestamp int64 `json:"timestamp"`
+	}
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return -1
+	}
+	return ev.Timestamp
 }
 
 func (h *Hub) handleSupport(c *Conn, m *inMsg) {
@@ -573,10 +630,18 @@ func (h *Hub) attach(c *Conn, target string) {
 	conn := cl.conn
 	canControl := h.cfg.Control != "no"
 	needSnapshot := !first && conn != nil
+	var startSeq int64
+	if first {
+		cl.watchSeq++
+		startSeq = cl.watchSeq
+	}
 	h.mu.Unlock()
 
 	if first && conn != nil {
-		conn.send(map[string]any{"type": "watch-start", "id": target, "canControl": canControl})
+		if h.cfg.Logging {
+			log.Printf("watch-start: client=%s seq=%d", target, startSeq)
+		}
+		conn.send(map[string]any{"type": "watch-start", "id": target, "canControl": canControl, "seq": startSeq})
 	}
 	if needSnapshot {
 		conn.send(map[string]any{"type": "full-snapshot"})
@@ -622,8 +687,10 @@ func (h *Hub) unwatch(c *Conn) {
 		return
 	}
 	c.target = ""
+	c.awaitingSnapshot = false
 
 	var stopConn *Conn
+	var stopSeq int64
 	var summary string
 	if cl := h.clients[target]; cl != nil {
 		if cl.watchers > 0 {
@@ -632,6 +699,8 @@ func (h *Hub) unwatch(c *Conn) {
 		cl.info.Watchers = cl.watchers
 		cl.info.Watching = cl.watchers > 0
 		if cl.watchers == 0 {
+			cl.watchSeq++
+			stopSeq = cl.watchSeq
 			stopConn = cl.conn
 			var pageUp int64
 			if cl.conn != nil {
@@ -646,7 +715,10 @@ func (h *Hub) unwatch(c *Conn) {
 	h.mu.Unlock()
 
 	if stopConn != nil {
-		stopConn.send(map[string]any{"type": "watch-stop"})
+		if h.cfg.Logging {
+			log.Printf("watch-stop: client=%s seq=%d", target, stopSeq)
+		}
+		stopConn.send(map[string]any{"type": "watch-stop", "seq": stopSeq})
 	}
 	if summary != "" {
 		log.Print(summary)

@@ -2,12 +2,14 @@
 // It is intentionally tiny: rrweb is only imported lazily when somebody
 // actually starts watching this page.
 
+import { debugLog, debugWarn, initLogging } from '../log';
+
 const here = new URL(import.meta.url);
 const serverOrigin = here.origin;
 const sessionKey = 'rrw_session_id';
 const identityKeys = ['rrweb-remote-access', 'rrweb_remote_access', 'tab_id'];
 let who = here.searchParams.get('who') || 'anonymous-' + randomId(4);
-let tabID = storedIdentity() || explicitIdentity() || '';
+let tabID = explicitIdentity() || storedIdentity() || '';
 
 let ws: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -15,6 +17,10 @@ let recordMod: typeof import('./record') | null = null;
 let watching = false;
 let controlEnabled = false;
 let badge: HTMLDivElement | null = null;
+let watchGen = 0;
+let lastWatchSeq = 0;
+
+initLogging(here.searchParams.get('logging') === '1');
 
 function randomId(len: number): string {
   const bytes = new Uint8Array(len);
@@ -69,6 +75,45 @@ function send(msg: unknown): void {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
+function rrwebSummary(event: any): Record<string, any> {
+  const data = event?.data || {};
+  const summary: Record<string, any> = {
+    type: event?.type,
+    timestamp: event?.timestamp,
+    source: data.source,
+  };
+  if (Array.isArray(data.texts)) summary.texts = data.texts.length;
+  if (Array.isArray(data.attributes)) summary.attributes = data.attributes.length;
+  if (Array.isArray(data.adds)) summary.adds = data.adds.length;
+  if (Array.isArray(data.removes)) summary.removes = data.removes.length;
+  if (data.node) summary.snapshotRoot = data.node.id;
+  if (typeof data.id === 'number') summary.id = data.id;
+  return summary;
+}
+
+function sendRRWeb(event: any): void {
+  // Log every rrweb event before it leaves the page. If this stops, the
+  // recorder stopped; if the socket is not open, the update was dropped here.
+  debugLog('[rrweb-remote-access] rrweb send', rrwebSummary(event), event);
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    console.error('[rrweb-remote-access] rrweb send failed: WebSocket not open', {
+      type: event?.type,
+      source: event?.data?.source,
+      readyState: ws?.readyState ?? null,
+    });
+    return;
+  }
+  try {
+    ws.send(JSON.stringify({ type: 'rrweb', event }));
+  } catch (error) {
+    console.error('[rrweb-remote-access] rrweb send failed', {
+      type: event?.type,
+      source: event?.data?.source,
+      error,
+    });
+  }
+}
+
 function connect(): void {
   ws = new WebSocket(socketUrl());
 
@@ -97,29 +142,80 @@ function connect(): void {
         break;
       case 'watch-start':
         if (typeof msg.id === 'string') persistIdentity(msg.id);
+        if (typeof msg.seq === 'number') {
+          if (msg.seq <= lastWatchSeq) {
+            debugWarn('[rrweb-remote-access] ignoring stale watch-start', { seq: msg.seq, lastWatchSeq });
+            break;
+          }
+          lastWatchSeq = msg.seq;
+        }
+        debugLog('[rrweb-remote-access] watch-start', { seq: msg.seq, id: msg.id });
         await startWatching(msg);
         break;
       case 'full-snapshot':
         if (watching && recordMod) recordMod.takeFullSnapshot();
         break;
       case 'watch-stop':
+        if (typeof msg.seq === 'number') {
+          if (msg.seq < lastWatchSeq) {
+            debugWarn('[rrweb-remote-access] ignoring stale watch-stop', { seq: msg.seq, lastWatchSeq });
+            break;
+          }
+          lastWatchSeq = msg.seq;
+        }
+        debugLog('[rrweb-remote-access] watch-stop', { seq: msg.seq, id: msg.id });
         stopWatching();
         break;
       case 'control':
-        if (controlEnabled && recordMod) recordMod.applyControl(msg.control);
+        {
+          const control = msg.control;
+          let result: any;
+          if (!controlEnabled) {
+            result = {
+              requestId: control?.requestId,
+              kind: control?.kind,
+              status: 'ignored',
+              reason: 'control-disabled',
+            };
+          } else if (!recordMod) {
+            result = {
+              requestId: control?.requestId,
+              kind: control?.kind,
+              status: 'ignored',
+              reason: 'record-module-not-ready',
+            };
+          } else {
+            try {
+              result = recordMod.applyControl(control);
+            } catch (error) {
+              result = {
+                requestId: control?.requestId,
+                kind: control?.kind,
+                status: 'error',
+                error: String(error),
+              };
+            }
+          }
+          send({ type: 'control-result', result });
+        }
         break;
     }
   };
 
   ws.onclose = () => {
     stopWatching();
+    lastWatchSeq = 0;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(connect, 3000);
   };
 }
 
 async function startWatching(msg: any): Promise<void> {
+  const gen = ++watchGen;
   if (!recordMod) recordMod = await import('./record');
+  // A watch-stop (or another watch-start) may have arrived while the lazy
+  // module was loading. Do not start recording after that.
+  if (gen !== watchGen) return;
   document.getElementById('rrw-invite')?.remove();
   controlEnabled = !!msg.canControl;
   if (watching) {
@@ -127,11 +223,12 @@ async function startWatching(msg: any): Promise<void> {
     return;
   }
   watching = true;
-  recordMod.startRecording((event) => send({ type: 'rrweb', event }));
+  recordMod.startRecording((event) => sendRRWeb(event));
   setBadge(controlEnabled);
 }
 
 function stopWatching(): void {
+  watchGen++;
   watching = false;
   controlEnabled = false;
   if (recordMod) recordMod.stopRecording();

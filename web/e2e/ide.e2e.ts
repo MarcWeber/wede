@@ -120,6 +120,15 @@ test('opens a file from the explorer into a real CodeMirror editor', async ({ we
   await expect(editor).toBeVisible()
   await expect(page.locator('.cm-line').first()).toBeVisible()
 
+  const lineWrap = page.getByRole('button', { name: /^Line wrap:/ })
+  await expect(lineWrap).toBeVisible()
+  const wasWrapped = await lineWrap.getAttribute('aria-pressed')
+  await lineWrap.click()
+  await expect(lineWrap).toHaveAttribute('aria-pressed', wasWrapped === 'true' ? 'false' : 'true')
+
+  await page.getByRole('button', { name: 'Expand toolbar to multiple lines' }).click()
+  await expect(page.getByRole('button', { name: 'Collapse toolbar to one line' })).toHaveAttribute('aria-pressed', 'true')
+
   // The content is the file the backend served — not an empty buffer, and not
   // some other file's contents.
   await expect(editor).toContainText('package main')

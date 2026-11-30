@@ -54,6 +54,9 @@ func (h *hijackCounter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	cc := &countingConn{Conn: nc}
 	h.conn = cc
+	// The HTTP server's buffered writer still targets the raw connection.
+	// Point it at the counting wrapper too so server->browser bytes are counted.
+	brw.Writer.Reset(cc)
 	return cc, brw, nil
 }
 

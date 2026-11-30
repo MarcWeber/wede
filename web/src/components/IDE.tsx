@@ -21,7 +21,6 @@ import HelpView from './HelpView'
 import SearchPanel from './SearchPanel'
 import CommandPalette from './CommandPalette'
 import QuickOpen from './QuickOpen'
-import Breadcrumbs from './Breadcrumbs'
 import MarkdownPreview from './MarkdownPreview'
 import { ImagePreview, BinaryNotice } from './ImagePreview'
 import { PdfPreview, VideoPreview } from './MediaPreview'
@@ -37,7 +36,8 @@ import GitGraphView from './GitGraphView'
 import FloatingTerminals from './FloatingTerminals'
 import RemoteCursors from './RemoteCursors'
 import ViewTabs, { type ViewTab } from './ViewTabs'
-import Tabbed from './Tabbed'
+import Tabbed, { type TabbedItem } from './Tabbed'
+import type { MenuEntry } from './Selectable'
 import { formatTabLocation } from '../lib/tabPath'
 import ViewMenu from './ViewMenu'
 import ChooseWorkspaceAndTabSession from './ChooseWorkspaceAndTabSession'
@@ -1310,6 +1310,9 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     setEditorSettings(s)
     try { localStorage.setItem('wede_editor_settings', JSON.stringify(s)) } catch (_ignored) { void _ignored }
   }, [])
+  const updateEditorSettings = useCallback((patch: Partial<EditorSettings>) => {
+    handleEditorSettingsChange({ ...editorSettings, ...patch })
+  }, [editorSettings, handleEditorSettingsChange])
 
   // Local visible tab type overrides — merged with server-side config.
   // When the server sends visibleTabTypes, we merge with local overrides.
@@ -1708,6 +1711,31 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     else setActiveTab(null)
     if (!desktopMode) setMenuOpen(false)
   }, [entries, terminalsApi, desktopMode, containerOf])
+
+  const getTabMenuItems = useCallback((tabItem: TabbedItem): MenuEntry[] => {
+    const entry = entries.find((candidate) => candidate.id === tabItem.id)
+    if (entry?.kind !== 'code' || !entry.filePath) return []
+    const file = tabs.find((candidate) => candidate.path === entry.filePath)
+    if (!file || file.type || file.fileType != null) return []
+    return [
+      { key: 'editor-menu-heading', kind: 'header', label: 'Editor' },
+      {
+        key: 'line-wrap',
+        label: `Line wrap: ${editorSettings.wordWrap ? 'on' : 'off'}`,
+        checked: editorSettings.wordWrap,
+        onSelect: () => handleEditorSettingsChange({ ...editorSettings, wordWrap: !editorSettings.wordWrap }),
+      },
+      {
+        key: 'search-in-file',
+        label: 'Search in file',
+        onSelect: () => {
+          if (activeShell !== tabItem.id) selectShell(tabItem.id)
+          window.setTimeout(() => editorActionsRef.current?.openSearch(), 120)
+        },
+      },
+      { key: 'editor-menu-separator', kind: 'separator' },
+    ]
+  }, [entries, tabs, editorSettings, handleEditorSettingsChange, activeShell, selectShell])
 
   const setShellLock = useCallback((ids: string[], locked: boolean) => {
     setLockedShells((prev) => {
@@ -2919,7 +2947,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     const editable = role !== 'viewer'
     const tab = tabArg ?? currentTab
     if (!tab) {
-      return <Editor file={null} content={null} onChange={() => {}} onSave={() => {}} settings={editorSettings} editable={editable} />
+      return <Editor file={null} content={null} onChange={() => {}} onSave={() => {}} settings={editorSettings} onEditorSettingsChange={updateEditorSettings} editable={editable} />
     }
     const isActive = tab.path === activeTab
     const tabRel = parseFileKey(tab.path).rel
@@ -2968,6 +2996,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         onCursorChange={isActive ? setCursor : undefined}
         initialCursor={tab.id ? tabContentStates[`id:${tab.id}`] : tabContentStates[tab.path]}
         settings={editorSettings}
+        onEditorSettingsChange={updateEditorSettings}
         lspExtension={isActive ? lspExtension : null}
         onRegisterActions={isActive ? handleRegisterEditorActions : undefined}
         onDefinition={openDefinition}
@@ -3085,9 +3114,6 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         const tab = key ? tabs.find((t) => t.path === key) ?? null : currentTab ?? null
         return (
           <div className="h-full flex flex-col bg-bg-primary">
-            {tab && tab.type !== 'browser' && tab.type !== 'apiclient' && tab.type !== 'gitgraph' && tab.fileType == null && (
-              <Breadcrumbs path={tab.rel} />
-            )}
             <div className="flex-1 min-h-0 relative" data-collab-tab={tab?.path || undefined}>{renderTabContent(tab)}</div>
           </div>
         )
@@ -3199,6 +3225,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
               onDragDetach={(id) => setModeDrag(id)}
               onDropViewMode={dropViewMode}
               onDragCancelViewMode={() => setModeDrag(null)}
+              getTabMenuItems={getTabMenuItems}
             />
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="flex-1 min-h-0 flex">
@@ -3358,6 +3385,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
           onDragDetach={(id) => setModeDrag(id)}
           onDropViewMode={dropViewMode}
           onDragCancelViewMode={() => setModeDrag(null)}
+          getTabMenuItems={getTabMenuItems}
         />
         <div className="flex-1 min-h-0 overflow-hidden" data-shell={active?.id ?? undefined}>
           {active ? renderEntry(active) : null}
@@ -3496,6 +3524,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
                 onDragCancelViewMode={() => setModeDrag(null)}
                 onDragAway={handleDragAway}
                 onCopyLocation={copyTabLocation}
+                getTabMenuItems={getTabMenuItems}
               />
             ) : (
               <div
