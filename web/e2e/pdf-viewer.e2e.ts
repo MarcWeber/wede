@@ -9,22 +9,18 @@ test('PDF renders in the embedded pdf.js viewer by default', async ({ wede }) =>
   await expect(wede.page.locator('canvas[aria-label="PDF page 1"]')).toBeVisible()
 })
 
-test('PDF zoom, page, and search controls expand on demand', async ({ wede }) => {
+test('PDF scale and page use dropdowns while search expands on demand', async ({ wede }) => {
   await seed(wede.page, 'authed')
   await wede.page.setViewportSize({ width: 375, height: 812 })
   await wede.page.goto('/')
   await wede.page.getByText('doc.pdf', { exact: true }).click()
   await expect(wede.page.locator('canvas[aria-label="PDF page 1"]')).toBeVisible()
 
-  const zoomToggle = wede.page.getByRole('button', { name: 'PDF zoom: Fit width' })
-  await expect(zoomToggle).toBeVisible()
-  await expect(wede.page.getByRole('group', { name: 'PDF zoom options' })).toHaveCount(0)
-  await zoomToggle.click()
   const zoomSelect = wede.page.getByRole('combobox', { name: 'PDF zoom level' })
   await expect(zoomSelect).toBeVisible()
-  await expect(zoomToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(zoomSelect).toHaveValue('0')
   await zoomSelect.selectOption('1')
-  await expect(wede.page.getByRole('button', { name: 'PDF zoom: Fit page' })).toBeVisible()
+  await expect(zoomSelect).toHaveValue('1')
 
   const pageSelect = wede.page.getByRole('combobox', { name: 'PDF page number' })
   await expect(pageSelect).toBeVisible()

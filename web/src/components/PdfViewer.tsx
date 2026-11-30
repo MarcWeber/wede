@@ -3,7 +3,7 @@ import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy, type RenderTas
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ChevronLeft, ChevronRight, Download, Search } from 'lucide-react'
 import BreadcrumbsExtraBar from './BreadcrumbsExtraBar'
-import { PDF_ZOOM_LEVELS, pdfPageScale, pdfZoomLabel } from '../lib/pdfZoom'
+import { PDF_ZOOM_LEVELS, pdfPageScale } from '../lib/pdfZoom'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -26,7 +26,6 @@ export default function PdfViewer({ href, filename, target }: PdfViewerProps) {
   const [error, setError] = useState<string | null>(null)
   const [pageNumber, setPageNumber] = useState(1)
   const [zoomIndex, setZoomIndex] = useState(0)
-  const [zoomExpanded, setZoomExpanded] = useState(false)
   const [searchExpanded, setSearchExpanded] = useState(false)
   const [findText, setFindText] = useState('')
   const [findPages, setFindPages] = useState<number[]>([])
@@ -171,36 +170,22 @@ export default function PdfViewer({ href, filename, target }: PdfViewerProps) {
 
   const zoomControls = (
     <div className="flex items-center gap-1 shrink-0 text-text-secondary">
-      <button
-        type="button"
-        aria-label={`PDF zoom: ${pdfZoomLabel(zoomIndex)}`}
-        aria-expanded={zoomExpanded}
-        aria-pressed={zoomExpanded}
-        title={`Zoom: ${pdfZoomLabel(zoomIndex)}`}
-        onClick={() => setZoomExpanded((expanded) => !expanded)}
-        className={`rounded px-1.5 py-0.5 text-[10px] ${zoomExpanded ? 'bg-accent/10 text-accent' : 'text-text-secondary hover:bg-bg-hover'}`}
-      >
-        {pdfZoomLabel(zoomIndex)}
-      </button>
-      {zoomExpanded && (
-        <div role="group" aria-label="PDF zoom options" className="flex items-center gap-1">
-          <label className="flex items-center">
-            <span className="sr-only">PDF zoom level</span>
-            <select
-              value={zoomIndex}
-              onChange={(event) => setZoomIndex(Number(event.target.value))}
-              aria-label="PDF zoom level"
-              className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[10px] text-text-primary"
-            >
-              <option value={0}>Fit width</option>
-              <option value={1}>Fit page</option>
-              {PDF_ZOOM_LEVELS.map((level, index) => (
-                <option key={level} value={index + 2}>{level}%</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
+      <label className="flex items-center">
+        <span className="sr-only">PDF zoom level</span>
+        <select
+          value={zoomIndex}
+          onChange={(event) => setZoomIndex(Number(event.target.value))}
+          aria-label="PDF zoom level"
+          title="PDF scale"
+          className="rounded border border-border bg-bg-primary px-1.5 py-0.5 text-[10px] text-text-primary"
+        >
+          <option value={0}>Fit width</option>
+          <option value={1}>Fit page</option>
+          {PDF_ZOOM_LEVELS.map((level, index) => (
+            <option key={level} value={index + 2}>{level}%</option>
+          ))}
+        </select>
+      </label>
     </div>
   )
   const pageControls = (
