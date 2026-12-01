@@ -110,7 +110,7 @@ export interface UseDragHintsOptions {
   restMinDistance?: number
   // Optional cap for directional buttons. Past it the gesture is treated as a
   // rest/drag instead of firing a button. Defaults to no cap (a row swipe must
-  // still fire after crossing the whole row). Tabbed caps at 5*D.
+  // still fire after crossing the whole row). Tabbed caps at 8*D.
   buttonMaxDistance?: number
   disabled?: boolean
   mode?: string
@@ -172,7 +172,7 @@ const LABEL_DISTANCE = 50 // Distance from gesture start to labels
 const LABEL_HALF_WIDTH = 58
 const LABEL_HALF_HEIGHT = 10
 const DOT_HALF_SIZE = 5
-// Max drag distance for tab-strip directional buttons is 5*D (see
+// Max drag distance for tab-strip directional buttons is 8*D (see
 // swipe-utilities). Other DragHint users (menu rows) leave this uncapped.
 
 function clampPoint(x: number, y: number, halfW: number, halfH: number) {

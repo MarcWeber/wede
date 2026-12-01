@@ -10,7 +10,7 @@ function point(x: number, y: number) {
 async function swipeDownRight(page: Page, x: number, y: number) {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(x, y) })
-  // Stay inside the 5*D directional-button cap.
+  // Stay inside the 8*D directional-button cap.
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(x + 28, y + 28) })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
 }

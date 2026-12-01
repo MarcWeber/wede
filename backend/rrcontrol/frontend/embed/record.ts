@@ -12,6 +12,11 @@ export function startRecording(emit: (event: unknown) => void): void {
       emit: (event) => emit(event),
       blockClass: 'rrw-block',
       maskAllInputs: false,
+      // rrweb masks password values by default. The mirror then shows "***",
+      // and the next keystroke sends the masked string back to the real page,
+      // corrupting the password (and hiding it from the eye toggle). Remote
+      // control must read the concrete value the visitor typed.
+      maskInputOptions: { password: false },
       recordCanvas: false,
     }) || null;
 }
@@ -60,6 +65,13 @@ export function applyControl(control: any): any {
   if (!control) return { status: 'ignored', reason: 'empty-control' };
   const el = nodeById(control.id);
   switch (control.kind) {
+    case 'pointermove': {
+      // Resolve by coordinates: window-level drag gestures only need the event
+      // to bubble, and the pressed element may be detached once a drag starts.
+      const target = document.elementFromPoint(control.x || 0, control.y || 0) || document.body;
+      dispatchPointer(target, control);
+      return { requestId: control.requestId, kind: control.kind, status: 'dispatched' };
+    }
     case 'pointerdown':
     case 'pointerup':
     case 'pointercancel': {
@@ -124,6 +136,14 @@ export function applyControl(control: any): any {
         target: target ? controlTargetInfo(target) : null,
       };
     }
+    case 'focus':
+    case 'blur':
+      if (el && typeof el.focus === 'function') {
+        if (control.kind === 'focus') el.focus({ preventScroll: true });
+        else el.blur();
+        return { requestId: control.requestId, kind: control.kind, status: 'applied', target: controlTargetInfo(el) };
+      }
+      return { requestId: control.requestId, kind: control.kind, status: 'target-not-found', id: control.id ?? null };
     case 'input':
     case 'change':
       if (el) {
@@ -258,7 +278,11 @@ function dispatchPointer(target: Element, control: any): void {
     const Ctor = view.PointerEvent;
     if (Ctor) target.dispatchEvent(new Ctor(control.kind, init));
     else target.dispatchEvent(new Event(control.kind, init));
-    const mouseType = down ? 'mousedown' : control.kind === 'pointerup' ? 'mouseup' : null;
+    const mouseType =
+      down ? 'mousedown'
+        : control.kind === 'pointerup' ? 'mouseup'
+          : control.kind === 'pointermove' ? 'mousemove'
+            : null;
     if (mouseType) target.dispatchEvent(new (view.MouseEvent || MouseEvent)(mouseType, init));
   } finally {
     if (proto) {
@@ -340,13 +364,31 @@ function fallbackDataTransfer(): any {
   };
 }
 
+// React installs a value tracker on the node, so a plain `el.value = x`
+// updates the tracker's cached value and the subsequent `input` event looks
+// like "no change"; controlled onChange handlers then never run (e.g. a
+// password field keeps its submit button disabled). Call the prototype setter
+// to bypass the tracker.
+function setNativeProp(el: any, prop: 'value' | 'checked', value: any): void {
+  let proto = Object.getPrototypeOf(el);
+  while (proto) {
+    const desc = Object.getOwnPropertyDescriptor(proto, prop);
+    if (desc?.set) {
+      desc.set.call(el, value);
+      return;
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  el[prop] = value;
+}
+
 function setValue(el: any, control: any): void {
   if (el.type === 'checkbox' || el.type === 'radio') {
-    el.checked = !!control.checked;
+    setNativeProp(el, 'checked', !!control.checked);
   } else if (el.isContentEditable) {
     el.textContent = control.value ?? '';
   } else if ('value' in el) {
-    el.value = control.value ?? '';
+    setNativeProp(el, 'value', control.value ?? '');
   } else {
     return;
   }
@@ -369,8 +411,30 @@ function dispatchKey(target: any, control: any): void {
     altKey: !!control.altKey,
     metaKey: !!control.metaKey,
   } as KeyboardEventInit;
-  target.dispatchEvent(new KeyboardEvent('keydown', init));
+  const down = new KeyboardEvent('keydown', init);
+  target.dispatchEvent(down);
+  maybeSubmitOnEnter(target, control, down);
   target.dispatchEvent(new KeyboardEvent('keyup', init));
+}
+
+// Synthetic key events are untrusted, so the browser never performs its
+// implicit "Enter submits the form" default action. Mimic it explicitly; a
+// disabled submit button keeps the form blocked, like a real browser would.
+function maybeSubmitOnEnter(target: any, control: any, down: KeyboardEvent): void {
+  if (control.key !== 'Enter' || control.shiftKey || control.ctrlKey || control.altKey || control.metaKey) return;
+  if (down.defaultPrevented) return;
+  const el = target as HTMLElement;
+  if (!el || typeof el.closest !== 'function' || el.isContentEditable) return;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
+  const form = el.closest('form') as HTMLFormElement | null;
+  if (!form || typeof form.requestSubmit !== 'function') return;
+  const buttons = Array.from(
+    form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button[type="submit"], input[type="submit"]'),
+  );
+  const submitter = buttons.find((button) => !button.disabled);
+  if (buttons.length > 0 && !submitter) return;
+  form.requestSubmit(submitter);
 }
 
 function scrollElement(el: any, control: any): void {

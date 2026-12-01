@@ -184,7 +184,9 @@ export function useAuth() {
         setRemaining(undefined)
         return true
       }
-      setError('Unknown error')
+      // Per-user logins use "wrong password" / "unknown user" (with spaces);
+      // surface whatever the server sent instead of hiding it as "Unknown error".
+      setError(data.message ?? (data.error ? `Login failed: ${data.error}` : 'Unknown error'))
       return false
     } catch {
       setError('Cannot connect to server')

@@ -16,6 +16,11 @@ export function createViewer(
     root,
     liveMode: true,
     useVirtualDom: false,
+    // rrweb pauses CSS animations in live mode by default (it adds
+    // `rrweb-paused` and an `animation-play-state: paused !important` rule).
+    // Pages use fade-in animations for popovers/dropdowns that start at
+    // opacity: 0, so they would never become visible in the mirror.
+    pauseAnimation: false,
     mouseTail: false,
     showDebug: loggingEnabled(),
     showWarning: loggingEnabled(),
@@ -195,6 +200,39 @@ function attachControlCapture(
     );
   }
 
+  // Pointer moves drive custom drag gestures (e.g. pointer-gesture tab
+  // reordering) that listen on the window, not the click stream. Forward them
+  // only while a button is held and coalesce to one send per animation frame
+  // so a drag does not flood the socket.
+  let moveFrame = 0;
+  let pendingMove: PointerEvent | null = null;
+  win.addEventListener(
+    'pointermove',
+    (e) => {
+      const pe = e as PointerEvent;
+      if (!pressed.has(pe.pointerId) && pe.buttons === 0) return;
+      pendingMove = pe;
+      if (moveFrame) return;
+      moveFrame = win.requestAnimationFrame(() => {
+        moveFrame = 0;
+        const ev = pendingMove;
+        pendingMove = null;
+        if (!ev || signal.aborted) return;
+        send({
+          kind: 'pointermove',
+          id: nodeId(replayer, ev.target),
+          x: ev.clientX,
+          y: ev.clientY,
+          button: ev.button,
+          buttons: ev.buttons,
+          pointerId: ev.pointerId,
+          pointerType: ev.pointerType,
+        });
+      });
+    },
+    opts,
+  );
+
   win.addEventListener(
     'click',
     (e) => {
@@ -260,6 +298,21 @@ function attachControlCapture(
 
   win.addEventListener('input', (e) => sendValue(e, 'input'), opts);
   win.addEventListener('change', (e) => sendValue(e, 'change'), opts);
+
+  // focus/blur do not bubble, so listen in the capture phase. The real page
+  // must focus the same field or React onFocus/onBlur and Enter-to-submit
+  // handlers never run.
+  for (const type of ['focus', 'blur'] as const) {
+    win.addEventListener(
+      type,
+      (e) => {
+        const id = nodeId(replayer, e.target);
+        if (id === undefined) return;
+        send({ kind: type, id });
+      },
+      opts,
+    );
+  }
 
   win.addEventListener(
     'keydown',

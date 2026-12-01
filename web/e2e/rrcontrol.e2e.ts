@@ -136,6 +136,10 @@ class RRRelay {
         for (const support of this.supports) {
           if (support.target === id) send(support.socket, { type: 'rrweb', event: message.event })
         }
+      } else if (message.type === 'control-result') {
+        for (const support of this.supports) {
+          if (support.target === id) send(support.socket, { type: 'control-result', result: message.result })
+        }
       }
     })
 
@@ -169,6 +173,9 @@ class RRRelay {
           type: 'stats', target: support.target, events: 0, payload: 0,
           pageUp: 0, pageDown: 0, viewerUp: 0, viewerDown: 0, compressed: false,
         })
+      } else if (message.type === 'control' && support.target) {
+        const client = this.clients.get(support.target)
+        if (client) send(client.socket, { type: 'control', control: message.control })
       }
     })
     socket.onClose(() => this.supports.delete(support))
@@ -265,6 +272,77 @@ test('a teacher can watch a signed-out page and see its form inputs', async ({ b
     await expect(replay.getByPlaceholder('Enter password')).toBeVisible()
     await expect(replay.locator('.animate-fade-in')).toHaveCSS('opacity', '1')
     await expect(replay.locator('body')).not.toBeEmpty()
+
+    // Pointer moves must be forwarded while a button is held, otherwise
+    // pointer-gesture drag handlers on the real page never see movement.
+    await anonymousPage.evaluate(() => {
+      const w = window as Window & { __rrwMoveCount?: number }
+      w.__rrwMoveCount = 0
+      window.addEventListener('pointermove', () => { w.__rrwMoveCount = (w.__rrwMoveCount ?? 0) + 1 }, true)
+    })
+    const pointerInit = {
+      bubbles: true, cancelable: true, composed: true,
+      pointerId: 1, pointerType: 'mouse', isPrimary: true,
+      button: 0, buttons: 1, clientX: 40, clientY: 40,
+    }
+    await replay.locator('body').dispatchEvent('pointerdown', pointerInit)
+    await replay.locator('body').dispatchEvent('pointermove', { ...pointerInit, clientX: 64, clientY: 64 })
+    await replay.locator('body').dispatchEvent('pointerup', { ...pointerInit, buttons: 0, clientX: 64, clientY: 64 })
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      (window as Window & { __rrwMoveCount?: number }).__rrwMoveCount ?? 0,
+    )).toBeGreaterThan(0)
+
+    // focus/blur do not bubble; the viewer must capture them or the real page
+    // never focuses the same field.
+    await replay.getByPlaceholder('Your name').evaluate((el) => (el as HTMLElement).focus())
+    await expect(anonymousPage.getByPlaceholder('Your name')).toBeFocused()
+    await replay.getByPlaceholder('Enter password').evaluate((el) => (el as HTMLElement).focus())
+    await expect(anonymousPage.getByPlaceholder('Enter password')).toBeFocused()
+
+    // Type one character at a time (like a person). rrweb masks password
+    // values by default; between keystrokes the masked value is replayed into
+    // the mirror and would be echoed back to the real page, corrupting the
+    // password. Typing the whole value at once would hide that bug.
+    const typedPassword = 'secret123'
+    for (const char of typedPassword) {
+      await replay.getByPlaceholder('Enter password').evaluate((el, ch) => {
+        const input = el as HTMLInputElement
+        const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        descriptor?.set?.call(input, input.value + ch)
+        input.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+      }, char)
+      await anonymousPage.waitForTimeout(60)
+    }
+    await expect(replay.getByPlaceholder('Enter password')).toHaveValue(typedPassword)
+    await expect(anonymousPage.getByPlaceholder('Enter password')).toHaveValue(typedPassword)
+    await expect(anonymousPage.getByRole('button', { name: 'Sign In' })).toBeEnabled()
+
+    // The eye toggle is a plain React onClick; the mirror must be able to read
+    // the real password for it to show, and the type change must reach the
+    // mirror as an rrweb attribute mutation.
+    const mirrorPassword = replay.getByPlaceholder('Enter password')
+    await mirrorPassword.locator('xpath=following-sibling::button').click()
+    await expect(anonymousPage.getByPlaceholder('Enter password')).toHaveAttribute('type', 'text')
+    await expect(mirrorPassword).toHaveAttribute('type', 'text')
+
+    // Untrusted Enter does not perform implicit form submission; the control
+    // path has to requestSubmit() itself.
+    await anonymousPage.evaluate(() => {
+      const w = window as Window & { __rrwSubmits?: number }
+      w.__rrwSubmits = 0
+      const password = document.querySelector('input[placeholder="Enter password"]')
+      password?.closest('form')?.addEventListener('submit', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        w.__rrwSubmits = (w.__rrwSubmits ?? 0) + 1
+      })
+    })
+    await replay.getByPlaceholder('Enter password').dispatchEvent('keydown', {
+      key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true,
+    })
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      (window as Window & { __rrwSubmits?: number }).__rrwSubmits ?? 0,
+    )).toBeGreaterThan(0)
 
     const holdOpenMs = Number.parseInt(process.env.E2E_HOLD_OPEN_MS ?? '', 10)
     if (Number.isFinite(holdOpenMs) && holdOpenMs > 0) {

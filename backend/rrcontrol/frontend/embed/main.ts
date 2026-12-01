@@ -196,7 +196,8 @@ function connect(): void {
               };
             }
           }
-          send({ type: 'control-result', result });
+          // High-frequency pointer moves do not need a per-event result frame.
+          if (control?.kind !== 'pointermove') send({ type: 'control-result', result });
         }
         break;
     }
