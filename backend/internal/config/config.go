@@ -63,20 +63,22 @@ func (p *VisibleTabPolicy) UnmarshalJSON(data []byte) error {
 // legacy single-password fields for backwards compatibility; when Users is
 // non-empty each configured user signs in with their own entry.
 type Config struct {
-	Branding             string                     `json:"branding,omitempty"`
-	Password             string                     `json:"password,omitempty"`
-	Users                map[string]string          `json:"users,omitempty"`
-	Teachers             StringList                 `json:"teachers,omitempty"`
-	Port                 string                     `json:"port,omitempty"`
-	Host                 string                     `json:"host,omitempty"`
-	Workspaces           map[string]WorkspaceConfig `json:"workspaces,omitempty"`
-	Defaults             Defaults                   `json:"defaults,omitempty"`
-	TokenLinkLogin       string                     `json:"token_link_login,omitempty"`
-	RRControl            string                     `json:"rrcontrol,omitempty"`
-	RRControlLogging     bool                       `json:"rrcontrol_logging,omitempty"`
-	SessionTimeoutHours  int                        `json:"session_timeout_hours,omitempty"`
-	PersistMode          string                     `json:"persist_mode,omitempty"`
-	PersistModeDirtySecs int                        `json:"persist_mode_dirty_secs,omitempty"`
+	Branding               string                     `json:"branding,omitempty"`
+	Password               string                     `json:"password,omitempty"`
+	Users                  map[string]string          `json:"users,omitempty"`
+	Teachers               StringList                 `json:"teachers,omitempty"`
+	Port                   string                     `json:"port,omitempty"`
+	Host                   string                     `json:"host,omitempty"`
+	Workspaces             map[string]WorkspaceConfig `json:"workspaces,omitempty"`
+	Defaults               Defaults                   `json:"defaults,omitempty"`
+	TokenLinkLogin         string                     `json:"token_link_login,omitempty"`
+	RRControl              string                     `json:"rrcontrol,omitempty"`
+	RRControlLogging       bool                       `json:"rrcontrol_logging,omitempty"`
+	RRControlMaskPasswords *bool                      `json:"rrcontrol_mask_passwords,omitempty"`
+	RRControlNameCache     string                     `json:"rrcontrol_name_cache,omitempty"`
+	SessionTimeoutHours    int                        `json:"session_timeout_hours,omitempty"`
+	PersistMode            string                     `json:"persist_mode,omitempty"`
+	PersistModeDirtySecs   int                        `json:"persist_mode_dirty_secs,omitempty"`
 
 	// MinPasswordChars is the minimum length for a plaintext password or user
 	// entry. 0 disables the check. Defaults to 12.
@@ -256,7 +258,7 @@ type Layer struct {
 }
 
 var validKeys = map[string]bool{
-	"all": true, "users": true, "teachers": true, "workspaces": true, "defaults": true, "rrcontrol": true, "rrcontrol_logging": true, "persist_mode": true, "persist_mode_dirty_secs": true,
+	"all": true, "users": true, "teachers": true, "workspaces": true, "defaults": true, "rrcontrol": true, "rrcontrol_logging": true, "rrcontrol_mask_passwords": true, "rrcontrol_name_cache": true, "persist_mode": true, "persist_mode_dirty_secs": true,
 }
 
 // ParseLayerSpec parses "users,teachers:hot:foo.yaml". The source may itself
@@ -272,7 +274,7 @@ func ParseLayerSpec(spec string) (Layer, error) {
 	}
 	for _, k := range keys {
 		if !validKeys[k] {
-			return Layer{}, fmt.Errorf("invalid config key %q (want all|users|teachers|workspaces|defaults|rrcontrol|rrcontrol_logging|persist_mode|persist_mode_dirty_secs)", k)
+			return Layer{}, fmt.Errorf("invalid config key %q (want all|users|teachers|workspaces|defaults|rrcontrol|rrcontrol_logging|rrcontrol_mask_passwords|rrcontrol_name_cache|persist_mode|persist_mode_dirty_secs)", k)
 		}
 	}
 	mode := strings.ToLower(strings.TrimSpace(parts[1]))

@@ -5,6 +5,8 @@ node_modules
 **/node_modules
 dist
 **/dist
+!vendor/go-rrweb-remote-access/dist
+!vendor/go-rrweb-remote-access/dist/**
 backend/cmd/wede/dist
 backend/cmd/wede/site
 test-results

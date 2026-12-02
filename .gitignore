@@ -1,5 +1,7 @@
 node_modules/
 dist/
+!vendor/go-rrweb-remote-access/dist/
+!vendor/go-rrweb-remote-access/dist/**
 !backend/rrcontrol/dist/
 backend/rrcontrol/dist/*
 !backend/rrcontrol/dist/.keep

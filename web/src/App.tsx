@@ -22,8 +22,7 @@ interface AnonymousWorkspaceTemplate {
 }
 
 type RRControlWindow = Window & {
-  __wedeRRControlWho?: string
-  __rrwebRemote?: {
+  rrwebRemoteAccess?: {
     setWho: (who: string) => void
     destroy: () => void
   }
@@ -77,6 +76,7 @@ function App() {
   const [rrControlMode, setRRControlMode] = useState<string | null>(null)
   const [anonymousTemplates, setAnonymousTemplates] = useState<AnonymousWorkspaceTemplate[]>([])
   const [rrControlTabID] = useState(createRRControlTabID)
+  const rrWhoRef = useRef('')
   const [resolvingCustomDir, setResolvingCustomDir] = useState(false)
   const customDirRef = useRef<string | null>(null)
   // A view state is claimed only if no other socket already uses it. When it is
@@ -165,24 +165,24 @@ function App() {
   }, [])
 
   useEffect(() => {
-    const rrWindow = window as RRControlWindow
     const who = token ? (username.trim() || 'wede-user') : ''
-    rrWindow.__wedeRRControlWho = who
-    if (who) rrWindow.__rrwebRemote?.setWho(who)
+    rrWhoRef.current = who
+    if (who) (window as RRControlWindow).rrwebRemoteAccess?.setWho(who)
   }, [token, username])
 
   useEffect(() => {
     if (!rrControlMode || rrControlMode === 'off') return
     const script = document.createElement('script')
     const params = new URLSearchParams({ tab_id: rrControlTabID })
+    if (rrWhoRef.current) params.set('who', rrWhoRef.current)
     script.src = `${basePath()}/rrcontrol/script.js?${params}`
     script.async = true
     script.dataset.wedeRrcontrol = 'true'
     document.head.appendChild(script)
     return () => {
       const rrWindow = window as RRControlWindow
-      rrWindow.__rrwebRemote?.destroy()
-      delete rrWindow.__rrwebRemote
+      rrWindow.rrwebRemoteAccess?.destroy()
+      delete rrWindow.rrwebRemoteAccess
       script.remove()
     }
   }, [rrControlMode, rrControlTabID])

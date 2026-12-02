@@ -22,11 +22,11 @@ import (
 	"wede/backend/internal/logbuf"
 	"wede/backend/internal/lsp"
 	"wede/backend/internal/presence"
+	"wede/backend/internal/rrcontrol"
 	"wede/backend/internal/tasks"
 	"wede/backend/internal/trust"
 	"wede/backend/internal/tunnel"
 	"wede/backend/internal/workspace"
-	"wede/backend/rrcontrol"
 )
 
 // Version is injected at build time via -ldflags "-X main.Version=vX.Y.Z".
@@ -159,17 +159,27 @@ func main() {
 	// as the default workspace so the solo-user case works with zero setup; additional
 	// projects can be opened as further workspaces via /api/workspaces.
 	wsMgr := workspace.NewManager(cfg.FrameAncestors, cfg.WorkspaceRoot)
+	rrNameCache := filepath.Join(os.TempDir(), "wede-rrcontrol-names")
 	if home, err := os.UserHomeDir(); err != nil {
 		log.Printf("tab session persistence: could not determine home directory: %v", err)
-	} else if err := wsMgr.SetTabSessionPath(filepath.Join(home, ".wede", "tab-sessions.json")); err != nil {
-		log.Printf("tab session persistence: %v", err)
+	} else {
+		rrNameCache = filepath.Join(home, ".wede", "rrcontrol-names")
+		if err := wsMgr.SetTabSessionPath(filepath.Join(home, ".wede", "tab-sessions.json")); err != nil {
+			log.Printf("tab session persistence: %v", err)
+		}
+	}
+	if cfg.RRControlNameCache != "" {
+		rrNameCache = cfg.RRControlNameCache
 	}
 
 	authHandler := auth.NewWithSessionTTL(cfg.Password, cfg.SessionTimeout())
 	rrControl, err := rrcontrol.New(rrcontrol.Options{
-		ControlMode:  cfg.RRControl,
-		Logging:      cfg.RRControlLogging,
-		Authenticate: authHandler.Middleware,
+		ControlMode:   cfg.RRControl,
+		Logging:       cfg.RRControlLogging,
+		MaskPasswords: cfg.RRControlMaskPasswords,
+		NameCache:     rrNameCache,
+		AuthTokenKeys: []string{"wede_token"},
+		Authenticate:  authHandler.Middleware,
 		IsTeacher: func(r *http.Request) bool {
 			return auth.GetRole(r) == auth.RoleOwner || authHandler.IsTeacher(auth.GetUsername(r))
 		},
@@ -188,6 +198,11 @@ func main() {
 		if err := rrControl.SetControlMode(c.RRControl); err != nil {
 			log.Printf("rrcontrol config reload: %v", err)
 		}
+		maskPasswords := false
+		if c.RRControlMaskPasswords != nil {
+			maskPasswords = *c.RRControlMaskPasswords
+		}
+		rrControl.SetMaskPasswords(maskPasswords)
 		rrControl.SetLogging(c.RRControlLogging)
 		authHandler.SetCredentials(c.Password, c.Users)
 		authHandler.SetSessionTTL(c.SessionTimeout())

@@ -50,7 +50,7 @@
 <body>
 <header>
   <h1>rrweb remote access — test page</h1>
-  <p>This page loads <code>script.js?who=visitor-1</code>. Interact with it, then watch it from <a href="remote-control" style="color:#fff">remote-control</a>.</p>
+  <p>This page loads <code>script.js?who=visitor-1</code>. Interact with it, then watch it from <a href="remote-control" style="color:#fff">/remote-control</a>.</p>
 </header>
 
 <main>
@@ -148,6 +148,15 @@
         <button id="close-modal" class="ghost">Close</button>
       </div>
     </dialog>
+  </section>
+
+  <section class="card">
+    <h2>Password</h2>
+    <p class="muted">With <code>mask_passwords: false</code> the mirror shows the real value and the eye toggle works.</p>
+    <div class="row">
+      <input id="password" type="password" placeholder="Password" autocomplete="off" style="flex:1">
+      <button id="toggle-password" class="ghost">Show</button>
+    </div>
   </section>
 
   <section class="card">
@@ -250,6 +259,13 @@
     log('drag-and-drop reset');
   });
 
+  $('toggle-password').addEventListener('click', () => {
+    const input = $('password');
+    input.type = input.type === 'password' ? 'text' : 'password';
+    $('toggle-password').textContent = input.type === 'password' ? 'Show' : 'Hide';
+    log('password field ' + input.type);
+  });
+
   const holdButton = $('long-press');
   const holdStatus = $('long-press-status');
   let holdTimer = null;
@@ -273,7 +289,7 @@
       if (cancelled) {
         holdStatus.textContent = 'Press cancelled.';
       } else {
-        holdStatus.textContent = 'Release too soon — hold for 700 ms.';
+        holdStatus.textContent = 'Released too soon — hold for 700 ms.';
         log('short press');
       }
     }

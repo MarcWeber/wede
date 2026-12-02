@@ -33,6 +33,9 @@ github.com/vul-os/ephor/tunnel/agent
 github.com/vul-os/ephor/tunnel/internal/iopool
 github.com/vul-os/ephor/tunnel/internal/keepalive
 github.com/vul-os/ephor/tunnel/internal/wire
+# go-rrweb-remote-access v0.0.0 => ../mw-repos/go-rrweb-remote-access
+## explicit; go 1.23
+go-rrweb-remote-access
 # golang.org/x/sync v0.10.0
 ## explicit; go 1.18
 golang.org/x/sync/semaphore
@@ -46,3 +49,4 @@ golang.org/x/time/rate
 # gopkg.in/yaml.v3 v3.0.1
 ## explicit
 gopkg.in/yaml.v3
+# go-rrweb-remote-access => ../mw-repos/go-rrweb-remote-access

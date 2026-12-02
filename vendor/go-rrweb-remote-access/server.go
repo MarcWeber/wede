@@ -1,7 +1,8 @@
-package rrcontrol
+package rrwebremoteaccess
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
@@ -21,32 +22,39 @@ type Server struct {
 	isTeacher    func(*http.Request) bool
 }
 
-// New creates a reusable rrcontrol server. Support connections are always
-// authenticated and must pass IsTeacher; client connections may originate
-// from external pages that load the embeddable script.
-func New(options Options) (*Server, error) {
-	control, err := normalizeControlMode(options.ControlMode)
+// New creates a reusable rrweb remote-access server. Support connections are
+// always authenticated and must pass IsTeacher; client connections may
+// originate from external pages that load the embeddable script.
+func New(config Config, hooks Hooks) (*Server, error) {
+	control, err := normalizeControlMode(config.Control)
 	if err != nil {
 		return nil, err
 	}
-	if control != "off" && (options.Authenticate == nil || options.IsTeacher == nil) {
+	if control != "off" && (hooks.Authenticate == nil || hooks.IsTeacher == nil) {
 		return nil, errSupportAuthRequired
 	}
-	compress := options.Compress
+	compress := config.Compress
 	if compress == nil {
 		enabled := true
 		compress = &enabled
 	}
-	cfg := &Config{Control: control, Compress: compress, Logging: options.Logging}
+	cfg := &Config{
+		Control:       control,
+		Compress:      compress,
+		Logging:       config.Logging,
+		MaskPasswords: normalizeMaskPasswords(config.MaskPasswords),
+		NameCache:     config.NameCache,
+		AuthTokenKeys: append([]string(nil), config.AuthTokenKeys...),
+	}
 	return &Server{
 		cfg:          cfg,
 		hub:          NewHub(cfg),
-		authenticate: options.Authenticate,
-		isTeacher:    options.IsTeacher,
+		authenticate: hooks.Authenticate,
+		isTeacher:    hooks.IsTeacher,
 	}, nil
 }
 
-var errSupportAuthRequired = &configurationError{"enabled rrcontrol requires support authentication and teacher authorization"}
+var errSupportAuthRequired = &configurationError{"enabled remote access requires support authentication and teacher authorization"}
 
 type configurationError struct{ message string }
 
@@ -66,6 +74,27 @@ func (s *Server) SetControlMode(mode string) error {
 		s.hub.closeAll()
 	}
 	return nil
+}
+
+// SetName assigns a display name to an id ahead of time. A prepared link can
+// then be handed out before the page connects; the dashboard already knows
+// which page that id belongs to. An empty name removes the assignment.
+func (s *Server) SetName(id, name string) {
+	s.hub.setName(id, name)
+}
+
+// Names returns a copy of the prepared id->name assignments.
+func (s *Server) Names() map[string]string {
+	return s.hub.namesSnapshot()
+}
+
+// SetMaskPasswords toggles password masking for new recordings. Existing
+// recordings keep the options they started with.
+func (s *Server) SetMaskPasswords(enabled bool) {
+	s.hub.mu.Lock()
+	value := enabled
+	s.cfg.MaskPasswords = &value
+	s.hub.mu.Unlock()
 }
 
 // SetLogging toggles verbose diagnostics, suitable for a config hot reload.
@@ -157,6 +186,7 @@ const loaderJS = `(function () {
     if (value) mod.searchParams.set(key, value);
   }
   if (%t) mod.searchParams.set('logging', '1');
+  mod.searchParams.set('maskPasswords', '%s');
   var tag = document.createElement('script');
   tag.type = 'module';
   tag.src = mod.href;
@@ -173,12 +203,10 @@ func (s *Server) serveLoader(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.hub.mu.Lock()
-	logging := s.cfg.Logging
-	s.hub.mu.Unlock()
+	logging, maskPasswords, _ := s.clientConfig()
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = fmt.Fprintf(w, loaderJS, logging)
+	_, _ = fmt.Fprintf(w, loaderJS, logging, boolFlag(maskPasswords))
 }
 
 func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
@@ -186,12 +214,37 @@ func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.hub.mu.Lock()
-	logging := s.cfg.Logging
-	s.hub.mu.Unlock()
+	logging, maskPasswords, authTokenKeys := s.clientConfig()
+	keysJSON, err := json.Marshal(authTokenKeys)
+	if err != nil {
+		keysJSON = []byte("[]")
+	}
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = fmt.Fprintf(w, "window.__rrwRemoteLogging = %t;\n", logging)
+	_, _ = fmt.Fprintf(
+		w,
+		"window.__rrwRemoteLogging = %t;\nwindow.__rrwRemoteConfig = { logging: %t, maskPasswords: %t, authTokenKeys: %s };\n",
+		logging,
+		logging,
+		maskPasswords,
+		keysJSON,
+	)
+}
+
+func (s *Server) clientConfig() (logging, maskPasswords bool, authTokenKeys []string) {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	logging = s.cfg.Logging
+	maskPasswords = s.cfg.MaskPasswords == nil || *s.cfg.MaskPasswords
+	authTokenKeys = append(authTokenKeys, s.cfg.AuthTokenKeys...)
+	return logging, maskPasswords, authTokenKeys
+}
+
+func boolFlag(value bool) string {
+	if value {
+		return "1"
+	}
+	return "0"
 }
 
 func (s *Server) supportHandler(next http.Handler) http.Handler {

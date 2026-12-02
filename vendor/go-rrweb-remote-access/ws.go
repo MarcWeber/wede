@@ -1,4 +1,4 @@
-package rrcontrol
+package rrwebremoteaccess
 
 import (
 	"bufio"

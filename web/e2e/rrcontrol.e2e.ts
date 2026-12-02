@@ -5,8 +5,8 @@ import { expect, test, type BrowserContext, type WebSocketRoute } from '@playwri
 import { installBackend, seed } from './fixtures.js'
 
 const BASE_URL = `http://localhost:${process.env.E2E_PORT ?? 47351}`
-const RR_DIST = resolve(fileURLToPath(new URL('../../backend/rrcontrol/dist/', import.meta.url)))
-const RR_PAGE = fileURLToPath(new URL('../../backend/rrcontrol/web/remote-control.html', import.meta.url))
+const RR_DIST = resolve(fileURLToPath(new URL('../../vendor/go-rrweb-remote-access/dist/', import.meta.url)))
+const RR_PAGE = fileURLToPath(new URL('../../vendor/go-rrweb-remote-access/web/remote-control.html', import.meta.url))
 
 const rrLoader = `(function () {
   var script = document.currentScript;
@@ -19,6 +19,7 @@ const rrLoader = `(function () {
     var value = params.get(key);
     if (value) mod.searchParams.set(key, value);
   }
+  mod.searchParams.set('maskPasswords', '0');
   var tag = document.createElement('script');
   tag.type = 'module';
   tag.src = mod.href;
@@ -253,13 +254,13 @@ test('a teacher can watch a signed-out page and see its form inputs', async ({ b
     expect(await anonymousPage.evaluate(() => localStorage.getItem('wede_token'))).toBeNull()
 
     await expect.poll(() => anonymousPage.evaluate(() =>
-      (window as Window & { __rrwebRemote?: { tabID?: string } }).__rrwebRemote?.tabID || '',
+      (window as Window & { rrwebRemoteAccess?: { tabID?: string } }).rrwebRemoteAccess?.tabID || '',
     )).not.toBe('')
     await expect.poll(() => anonymousPage.evaluate(() =>
-      (window as Window & { __rrwebRemote?: { who?: string } }).__rrwebRemote?.who || '',
+      (window as Window & { rrwebRemoteAccess?: { who?: string } }).rrwebRemoteAccess?.who || '',
     )).toMatch(/^anonymous-/)
     const guestTabID = await anonymousPage.evaluate(() =>
-      (window as Window & { __rrwebRemote?: { tabID?: string } }).__rrwebRemote?.tabID || '',
+      (window as Window & { rrwebRemoteAccess?: { tabID?: string } }).rrwebRemoteAccess?.tabID || '',
     )
     const guestClient = controlPage.locator(`.client[data-id="${guestTabID}"]`)
     await expect(guestClient).toHaveCount(1)

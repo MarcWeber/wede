@@ -1,0 +1,34 @@
+# Standalone demo configuration. The reusable library itself is configured with
+# rrwebremoteaccess.Config; these keys map onto it.
+
+# Address the demo server listens on. Can be overridden with -addr.
+addr: ":8080"
+
+# Password protecting the dashboard and the support WebSocket role.
+# Leave empty to disable authentication (not recommended).
+# password: "changeme"
+
+# Remote-control policy:
+#   off    - the feature is disabled entirely
+#   no     - support can only watch, input events are not forwarded
+#   ask    - the visitor must approve before watching starts (alias: invite)
+#   yes    - support can watch and control immediately
+control: "yes"
+
+# Hide password field values in the rrweb stream. Default true. Set false when
+# the support must be able to type into a login form (the mirror value is
+# otherwise masked and echoed back as "***").
+mask_passwords: false
+
+# Enable permessage-deflate on the WebSocket stream. This can cut rrweb
+# traffic significantly, at some CPU/memory cost. Safari does not support it
+# and will silently fall back to uncompressed.
+compress: true
+
+# Append-only cache mapping prepared ids to names. Each line is "<id>\t<name>";
+# the last line for an id wins. Set to "" to keep names in memory only.
+# Delete the file to forget names.
+name_cache: name-cache
+
+# Verbose diagnostics for rrweb events, viewer replay, and control messages.
+logging: false

@@ -1,4 +1,4 @@
-package rrcontrol
+package rrwebremoteaccess
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 type ClientInfo struct {
 	ID       string `json:"id"`
 	TabID    string `json:"tab_id"`
+	Name     string `json:"name"`
 	Who      string `json:"who"`
 	URL      string `json:"url"`
 	Title    string `json:"title"`
@@ -97,6 +99,7 @@ func (c *Conn) send(v any) {
 type inMsg struct {
 	Type     string          `json:"type"`
 	Who      string          `json:"who"`
+	Name     string          `json:"name"`
 	URL      string          `json:"url"`
 	Title    string          `json:"title"`
 	Target   string          `json:"target"`
@@ -112,19 +115,23 @@ type Hub struct {
 	clients           map[string]*client
 	supports          map[*Conn]struct{}
 	pending           map[string][]*Conn
+	names             map[string]string
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
 }
 
 func NewHub(cfg *Config) *Hub {
-	return &Hub{
+	h := &Hub{
 		cfg:               cfg,
 		clients:           make(map[string]*client),
 		supports:          make(map[*Conn]struct{}),
 		pending:           make(map[string][]*Conn),
+		names:             make(map[string]string),
 		keepaliveInterval: websocketKeepaliveInterval,
 		keepaliveTimeout:  websocketKeepaliveTimeout,
 	}
+	h.loadNameCache()
+	return h
 }
 
 func randomID(n int) string {
@@ -135,7 +142,182 @@ func randomID(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// Names can be assigned to an id before the page connects, so a prepared link
+// can be handed out and the dashboard already knows which page it points at.
+func (h *Hub) loadNameCache() {
+	if h.cfg.NameCache == "" {
+		return
+	}
+	data, err := os.ReadFile(h.cfg.NameCache)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("read name cache %q: %v", h.cfg.NameCache, err)
+		}
+		return
+	}
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			continue
+		}
+		id, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			log.Printf("name cache %s:%d: missing tab separator; ignored", h.cfg.NameCache, i+1)
+			continue
+		}
+		id = sanitizeID(id)
+		if id == "" {
+			continue
+		}
+		name = sanitizeName(name)
+		if name == "" {
+			delete(h.names, id)
+		} else {
+			h.names[id] = name
+		}
+	}
+	log.Printf("name cache loaded: %s (%d names)", h.cfg.NameCache, len(h.names))
+}
+
+func (h *Hub) appendNameCache(id, name string) error {
+	if h.cfg.NameCache == "" {
+		return nil
+	}
+	f, err := os.OpenFile(h.cfg.NameCache, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "%s\t%s\n", id, name); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func sanitizeID(id string) string {
+	id = strings.TrimSpace(id)
+	id = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' || r < 0x20 {
+			return -1
+		}
+		return r
+	}, id)
+	runes := []rune(id)
+	if len(runes) > 80 {
+		id = string(runes[:80])
+	}
+	return id
+}
+
+func sanitizeName(name string) string {
+	name = strings.TrimSpace(name)
+	name = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' || r < 0x20 {
+			return ' '
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.Fields(name), " ")
+	runes := []rune(name)
+	if len(runes) > 80 {
+		name = string(runes[:80])
+	}
+	return name
+}
+
+func (h *Hub) setName(target, name string) {
+	target = sanitizeID(target)
+	if target == "" {
+		return
+	}
+	name = sanitizeName(name)
+	h.mu.Lock()
+	if name == "" {
+		delete(h.names, target)
+	} else {
+		h.names[target] = name
+	}
+	if cl := h.clients[target]; cl != nil {
+		cl.info.Name = name
+	}
+	err := h.appendNameCache(target, name)
+	h.mu.Unlock()
+	if err != nil {
+		log.Printf("name cache append %q: %v", h.cfg.NameCache, err)
+	}
+	h.broadcastList()
+	h.broadcastName(target, name)
+	h.broadcastNames()
+}
+
+func (h *Hub) broadcastName(target, name string) {
+	h.mu.Lock()
+	targets := make([]*Conn, 0, len(h.supports))
+	for s := range h.supports {
+		targets = append(targets, s)
+	}
+	h.mu.Unlock()
+	payload := map[string]any{"type": "name", "target": target, "name": name}
+	for _, s := range targets {
+		s.send(payload)
+	}
+}
+
+func (h *Hub) sendName(c *Conn, target string) {
+	target = sanitizeID(target)
+	if target == "" {
+		return
+	}
+	h.mu.Lock()
+	name := h.names[target]
+	h.mu.Unlock()
+	c.send(map[string]any{"type": "name", "target": target, "name": name})
+}
+
+func (h *Hub) namesPayload() map[string]any {
+	h.mu.Lock()
+	entries := make([]map[string]string, 0, len(h.names))
+	for id, name := range h.names {
+		entries = append(entries, map[string]string{"id": id, "name": name})
+	}
+	h.mu.Unlock()
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i]["name"] != entries[j]["name"] {
+			return entries[i]["name"] < entries[j]["name"]
+		}
+		return entries[i]["id"] < entries[j]["id"]
+	})
+	return map[string]any{"type": "names", "names": entries}
+}
+
+func (h *Hub) broadcastNames() {
+	payload := h.namesPayload()
+	h.mu.Lock()
+	targets := make([]*Conn, 0, len(h.supports))
+	for s := range h.supports {
+		targets = append(targets, s)
+	}
+	h.mu.Unlock()
+	for _, s := range targets {
+		s.send(payload)
+	}
+}
+
+func (h *Hub) namesSnapshot() map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[string]string, len(h.names))
+	for id, name := range h.names {
+		out[id] = name
+	}
+	return out
+}
+
 func (h *Hub) addClient(c *Conn, id, who string) bool {
+	id = sanitizeID(id)
+	if id == "" {
+		id = randomID(8)
+	}
 	who = sanitizeWho(who)
 	h.mu.Lock()
 	if h.cfg.Control == "off" {
@@ -158,6 +340,7 @@ func (h *Hub) addClient(c *Conn, id, who string) bool {
 	// asking again, and cancel any pending grace timer.
 	watchers := 0
 	needInvite := false
+	name := h.names[id]
 	cl := h.clients[id]
 	if cl != nil {
 		if cl.goneTimer != nil {
@@ -168,6 +351,7 @@ func (h *Hub) addClient(c *Conn, id, who string) bool {
 		if who != "" {
 			cl.info.Who = who
 		}
+		cl.info.Name = name
 		cl.info.Watching = watchers > 0
 		cl.info.Watchers = watchers
 		cl.events = 0
@@ -179,6 +363,7 @@ func (h *Hub) addClient(c *Conn, id, who string) bool {
 			info: ClientInfo{
 				ID:       id,
 				TabID:    id,
+				Name:     name,
 				Who:      who,
 				Watching: false,
 				Watchers: 0,
@@ -200,7 +385,7 @@ func (h *Hub) addClient(c *Conn, id, who string) bool {
 		c.send(map[string]any{"type": "watch-request"})
 	}
 	h.broadcastList()
-	log.Printf("client connected: id=%s who=%q watchers=%d", id, who, watchers)
+	log.Printf("client connected: id=%s name=%q who=%q watchers=%d", id, name, who, watchers)
 	return true
 }
 
@@ -503,6 +688,12 @@ func (h *Hub) handleSupport(c *Conn, m *inMsg) {
 		h.forwardControl(c, m.Control)
 	case "stats-request":
 		h.sendStats(c)
+	case "name-request":
+		h.sendName(c, m.Target)
+	case "names-request":
+		c.send(h.namesPayload())
+	case "name-update":
+		h.setName(m.Target, m.Name)
 	}
 }
 
@@ -548,6 +739,16 @@ func (h *Hub) listPayload() map[string]any {
 	h.mu.Unlock()
 
 	sort.Slice(infos, func(i, j int) bool {
+		namedI := infos[i].Name != ""
+		namedJ := infos[j].Name != ""
+		if namedI != namedJ {
+			return namedI
+		}
+		if namedI {
+			if infos[i].Name != infos[j].Name {
+				return infos[i].Name < infos[j].Name
+			}
+		}
 		if infos[i].Who != infos[j].Who {
 			return infos[i].Who < infos[j].Who
 		}
@@ -650,6 +851,7 @@ func (h *Hub) attach(c *Conn, target string) {
 		"type":       "watch-started",
 		"target":     target,
 		"canControl": canControl,
+		"name":       info.Name,
 		"who":        info.Who,
 		"url":        info.URL,
 		"title":      info.Title,

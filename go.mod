@@ -20,8 +20,11 @@ require (
 require (
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
+	go-rrweb-remote-access v0.0.0
 	golang.org/x/sync v0.10.0 // indirect
 	golang.org/x/sys v0.44.0 // indirect
 	golang.org/x/time v0.10.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
+	gopkg.in/yaml.v3 v3.0.1
 )
+
+replace go-rrweb-remote-access => ../mw-repos/go-rrweb-remote-access
