@@ -168,15 +168,16 @@ func main() {
 			log.Printf("tab session persistence: %v", err)
 		}
 	}
-	if cfg.RRControlNameCache != "" {
-		rrNameCache = cfg.RRControlNameCache
+	if cfg.RRControl.NameCache != "" {
+		rrNameCache = cfg.RRControl.NameCache
 	}
 
 	authHandler := auth.NewWithSessionTTL(cfg.Password, cfg.SessionTimeout())
 	rrControl, err := rrcontrol.New(rrcontrol.Options{
-		ControlMode:   cfg.RRControl,
-		Logging:       cfg.RRControlLogging,
-		MaskPasswords: cfg.RRControlMaskPasswords,
+		ControlMode:   cfg.RRControl.Control,
+		Logging:       cfg.RRControl.Logging,
+		MaskPasswords: cfg.RRControl.MaskPasswords,
+		Compress:      cfg.RRControl.Compress,
 		NameCache:     rrNameCache,
 		AuthTokenKeys: []string{"wede_token"},
 		Authenticate:  authHandler.Middleware,
@@ -195,15 +196,20 @@ func main() {
 	wsMgr.SetTeacherChecker(authHandler.IsTeacher)
 
 	applyConfig := func(c *config.Config) {
-		if err := rrControl.SetControlMode(c.RRControl); err != nil {
+		if err := rrControl.SetControlMode(c.RRControl.Control); err != nil {
 			log.Printf("rrcontrol config reload: %v", err)
 		}
 		maskPasswords := false
-		if c.RRControlMaskPasswords != nil {
-			maskPasswords = *c.RRControlMaskPasswords
+		if c.RRControl.MaskPasswords != nil {
+			maskPasswords = *c.RRControl.MaskPasswords
 		}
 		rrControl.SetMaskPasswords(maskPasswords)
-		rrControl.SetLogging(c.RRControlLogging)
+		compress := true
+		if c.RRControl.Compress != nil {
+			compress = *c.RRControl.Compress
+		}
+		rrControl.SetCompress(compress)
+		rrControl.SetLogging(c.RRControl.Logging)
 		authHandler.SetCredentials(c.Password, c.Users)
 		authHandler.SetSessionTTL(c.SessionTimeout())
 		authHandler.SetTokenLinkLogin(c.TokenLinkLogin, tokenLinkDir)
@@ -261,7 +267,7 @@ func main() {
 			"view_image":                       c.ViewImage,
 			"view_pdf":                         c.ViewPdf,
 			"workspace_allow_custom_directory": c.WorkspaceAllowCustomDirectory,
-			"rrcontrol":                        c.RRControl,
+			"rrcontrol":                        c.RRControl.Control,
 		})
 	})
 	registerRRControlRoutes(mux, rrControl.Handler())

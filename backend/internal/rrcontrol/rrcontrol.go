@@ -18,6 +18,8 @@ type Options struct {
 	// defaults to false so remote support can fill login forms; the library
 	// default is true.
 	MaskPasswords *bool
+	// Compress enables permessage-deflate. Nil uses the library default (on).
+	Compress *bool
 	// NameCache is the append-only file that remembers prepared ids and names.
 	// Empty keeps names in memory only.
 	NameCache string
@@ -41,6 +43,7 @@ func New(options Options) (*rrwebremoteaccess.Server, error) {
 		rrwebremoteaccess.Config{
 			Control:       options.ControlMode,
 			MaskPasswords: &maskPasswords,
+			Compress:      options.Compress,
 			Logging:       options.Logging,
 			NameCache:     options.NameCache,
 			AuthTokenKeys: options.AuthTokenKeys,

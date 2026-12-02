@@ -72,7 +72,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	compression := websocket.CompressionDisabled
-	if *s.cfg.Compress {
+	if s.compressionEnabled() {
 		compression = websocket.CompressionContextTakeover
 	}
 	var subprotocols []string

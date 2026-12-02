@@ -31,8 +31,8 @@ func TestParseDefaults(t *testing.T) {
 	if cfg.TokenLinkLogin != "off" {
 		t.Errorf("TokenLinkLogin = %q, want default off", cfg.TokenLinkLogin)
 	}
-	if cfg.RRControl != "no" {
-		t.Errorf("RRControl = %q, want default no", cfg.RRControl)
+	if cfg.RRControl.Control != "no" {
+		t.Errorf("RRControl.Control = %q, want default no", cfg.RRControl.Control)
 	}
 	if cfg.SessionTimeoutHours != 24 {
 		t.Errorf("SessionTimeoutHours = %d, want default 24", cfg.SessionTimeoutHours)
@@ -153,13 +153,64 @@ func TestParseRRControlModes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse rrcontrol %q: %v", mode, err)
 			}
-			if cfg.RRControl != mode {
-				t.Errorf("RRControl = %q, want %q", cfg.RRControl, mode)
+			if cfg.RRControl.Control != mode {
+				t.Errorf("RRControl.Control = %q, want %q", cfg.RRControl.Control, mode)
 			}
 		})
 	}
 	if _, err := parse([]byte(`{"password":"x","rrcontrol":"maybe"}`)); err == nil {
 		t.Fatal("expected invalid rrcontrol mode to be rejected")
+	}
+}
+
+func TestParseRRControlMapping(t *testing.T) {
+	cfg, err := parse([]byte(`{"password":"x","rrcontrol":{
+		"control":"ask","mask_passwords":false,"compress":false,
+		"logging":true,"name_cache":"/tmp/names"}}`))
+	if err != nil {
+		t.Fatalf("parse rrcontrol mapping: %v", err)
+	}
+	if cfg.RRControl.Control != "ask" {
+		t.Errorf("control = %q, want ask", cfg.RRControl.Control)
+	}
+	if cfg.RRControl.MaskPasswords == nil || *cfg.RRControl.MaskPasswords {
+		t.Error("mask_passwords = nil/true, want false")
+	}
+	if cfg.RRControl.Compress == nil || *cfg.RRControl.Compress {
+		t.Error("compress = nil/true, want false")
+	}
+	if !cfg.RRControl.Logging {
+		t.Error("logging = false, want true")
+	}
+	if cfg.RRControl.NameCache != "/tmp/names" {
+		t.Errorf("name_cache = %q, want /tmp/names", cfg.RRControl.NameCache)
+	}
+}
+
+func TestParseRRControlLegacyFlatKeys(t *testing.T) {
+	cfg, err := parse([]byte(`{"password":"x","rrcontrol":"yes",
+		"rrcontrol_logging":true,"rrcontrol_mask_passwords":true,
+		"rrcontrol_name_cache":"/tmp/legacy"}`))
+	if err != nil {
+		t.Fatalf("parse legacy rrcontrol keys: %v", err)
+	}
+	if cfg.RRControl.Control != "yes" {
+		t.Errorf("control = %q, want yes", cfg.RRControl.Control)
+	}
+	if !cfg.RRControl.Logging {
+		t.Error("legacy rrcontrol_logging was not merged")
+	}
+	if cfg.RRControl.MaskPasswords == nil || !*cfg.RRControl.MaskPasswords {
+		t.Error("legacy rrcontrol_mask_passwords was not merged")
+	}
+	if cfg.RRControl.NameCache != "/tmp/legacy" {
+		t.Errorf("name_cache = %q, want /tmp/legacy", cfg.RRControl.NameCache)
+	}
+}
+
+func TestParseRRControlMappingRejectsUnknownKey(t *testing.T) {
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"control":"no","nope":true}}`)); err == nil {
+		t.Fatal("expected unknown rrcontrol key to be rejected")
 	}
 }
 

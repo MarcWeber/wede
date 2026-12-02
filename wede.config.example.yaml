@@ -24,17 +24,21 @@ persist_mode_dirty_secs: 20
 # http://.../?user=<user>&login_token=<token>&workspace=<workspace>:<collab>:<directory>
 token_link_login: keep
 
-# RR remote-access mode: off, no (watch only), ask (request consent), yes (control).
-rrcontrol: no
-# Verbose diagnostics for rrweb events, viewer replay, and control messages.
-# Off by default; enable temporarily when debugging a synchronization problem.
-rrcontrol_logging: false
-# Hide password field values in the rrweb stream. wede defaults to false so
-# support can fill login forms; set true to mask them (no remote password entry).
-rrcontrol_mask_passwords: false
-# Append-only file mapping prepared rrcontrol ids to names. Empty keeps names in
-# memory only; the default is ~/.wede/rrcontrol-names.
-# rrcontrol_name_cache: ~/.wede/rrcontrol-names
+# rrweb co-browsing / remote control.
+rrcontrol:
+  # off: disabled; no: watch only; ask: visitor approves each watch;
+  # yes: watch and control immediately.
+  control: no
+  # Hide password field values in the rrweb stream. wede defaults to false so
+  # support can fill login forms; true disables remote password entry.
+  mask_passwords: false
+  # permessage-deflate on the rrweb WebSocket. Defaults to true.
+  compress: true
+  # Verbose rrweb/control diagnostics. Off by default.
+  logging: false
+  # Append-only file mapping prepared ids to names. Empty keeps names in memory
+  # only; the default is ~/.wede/rrcontrol-names.
+  # name_cache: ~/.wede/rrcontrol-names
 
 # Global owner password (required if "users" is empty).
 # When "users" is configured, each user logs in with their own password.

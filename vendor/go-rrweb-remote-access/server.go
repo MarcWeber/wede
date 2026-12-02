@@ -90,6 +90,19 @@ func (s *Server) Names() map[string]string {
 
 // SetMaskPasswords toggles password masking for new recordings. Existing
 // recordings keep the options they started with.
+func (s *Server) compressionEnabled() bool {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	return s.cfg.Compress != nil && *s.cfg.Compress
+}
+
+// SetCompress toggles permessage-deflate for subsequent WebSocket connections.
+func (s *Server) SetCompress(enabled bool) {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	s.cfg.Compress = &enabled
+}
+
 func (s *Server) SetMaskPasswords(enabled bool) {
 	s.hub.mu.Lock()
 	value := enabled

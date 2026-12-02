@@ -59,26 +59,75 @@ func (p *VisibleTabPolicy) UnmarshalJSON(data []byte) error {
 	}
 }
 
+// RRControlConfig is the rrweb co-browsing / remote-control configuration.
+//
+// The preferred form is a mapping:
+//
+//	rrcontrol:
+//	  control: yes
+//	  mask_passwords: false
+//	  compress: true
+//	  logging: false
+//	  name_cache: ~/.wede/rrcontrol-names
+//
+// The legacy scalar shorthand (rrcontrol: yes) is still accepted.
+type RRControlConfig struct {
+	// Control is off, no (watch only), ask (visitor consent), or yes (control).
+	Control string `json:"control,omitempty"`
+	// MaskPasswords hides password field values in the rrweb stream. wede
+	// defaults to false so support can fill login forms; the library default
+	// is true.
+	MaskPasswords *bool `json:"mask_passwords,omitempty"`
+	// Compress enables permessage-deflate on the WebSocket stream. Nil means
+	// the library default (enabled).
+	Compress *bool `json:"compress,omitempty"`
+	// Logging enables verbose rrweb/control diagnostics.
+	Logging bool `json:"logging,omitempty"`
+	// NameCache is the append-only id->name file. Empty keeps names in memory.
+	NameCache string `json:"name_cache,omitempty"`
+}
+
+// UnmarshalJSON accepts either the mapping form or the legacy scalar mode.
+func (c *RRControlConfig) UnmarshalJSON(data []byte) error {
+	var mode string
+	if err := json.Unmarshal(data, &mode); err == nil {
+		*c = RRControlConfig{Control: mode}
+		return nil
+	}
+	type plain RRControlConfig
+	var value plain
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&value); err != nil {
+		return err
+	}
+	*c = RRControlConfig(value)
+	return nil
+}
+
 // Config is the merged runtime configuration. It intentionally keeps the
 // legacy single-password fields for backwards compatibility; when Users is
 // non-empty each configured user signs in with their own entry.
 type Config struct {
-	Branding               string                     `json:"branding,omitempty"`
-	Password               string                     `json:"password,omitempty"`
-	Users                  map[string]string          `json:"users,omitempty"`
-	Teachers               StringList                 `json:"teachers,omitempty"`
-	Port                   string                     `json:"port,omitempty"`
-	Host                   string                     `json:"host,omitempty"`
-	Workspaces             map[string]WorkspaceConfig `json:"workspaces,omitempty"`
-	Defaults               Defaults                   `json:"defaults,omitempty"`
-	TokenLinkLogin         string                     `json:"token_link_login,omitempty"`
-	RRControl              string                     `json:"rrcontrol,omitempty"`
-	RRControlLogging       bool                       `json:"rrcontrol_logging,omitempty"`
-	RRControlMaskPasswords *bool                      `json:"rrcontrol_mask_passwords,omitempty"`
-	RRControlNameCache     string                     `json:"rrcontrol_name_cache,omitempty"`
-	SessionTimeoutHours    int                        `json:"session_timeout_hours,omitempty"`
-	PersistMode            string                     `json:"persist_mode,omitempty"`
-	PersistModeDirtySecs   int                        `json:"persist_mode_dirty_secs,omitempty"`
+	Branding             string                     `json:"branding,omitempty"`
+	Password             string                     `json:"password,omitempty"`
+	Users                map[string]string          `json:"users,omitempty"`
+	Teachers             StringList                 `json:"teachers,omitempty"`
+	Port                 string                     `json:"port,omitempty"`
+	Host                 string                     `json:"host,omitempty"`
+	Workspaces           map[string]WorkspaceConfig `json:"workspaces,omitempty"`
+	Defaults             Defaults                   `json:"defaults,omitempty"`
+	TokenLinkLogin       string                     `json:"token_link_login,omitempty"`
+	RRControl            RRControlConfig            `json:"rrcontrol,omitempty"`
+	SessionTimeoutHours  int                        `json:"session_timeout_hours,omitempty"`
+	PersistMode          string                     `json:"persist_mode,omitempty"`
+	PersistModeDirtySecs int                        `json:"persist_mode_dirty_secs,omitempty"`
+
+	// Deprecated flat rrcontrol keys, kept so older configs keep loading.
+	// They are merged into RRControl by normalizeRRControl.
+	RRControlLogging       bool   `json:"rrcontrol_logging,omitempty"`
+	RRControlMaskPasswords *bool  `json:"rrcontrol_mask_passwords,omitempty"`
+	RRControlNameCache     string `json:"rrcontrol_name_cache,omitempty"`
 
 	// MinPasswordChars is the minimum length for a plaintext password or user
 	// entry. 0 disables the check. Defaults to 12.
@@ -520,7 +569,7 @@ func (s *Store) build() (*Config, error) {
 		Defaults:             Defaults{WorkspaceTimeoutSecs: 600},
 		MinPasswordChars:     12,
 		TokenLinkLogin:       "off",
-		RRControl:            "no",
+		RRControl:            RRControlConfig{Control: "no"},
 		SessionTimeoutHours:  defaultSessionTimeoutHours,
 		PersistMode:          "none",
 		PersistModeDirtySecs: defaultPersistModeDirtySecs,
@@ -733,7 +782,7 @@ func parse(data []byte) (*Config, error) {
 		Host:                 "127.0.0.1",
 		Defaults:             Defaults{WorkspaceTimeoutSecs: 600},
 		TokenLinkLogin:       "off",
-		RRControl:            "no",
+		RRControl:            RRControlConfig{Control: "no"},
 		SessionTimeoutHours:  defaultSessionTimeoutHours,
 		PersistMode:          "none",
 		PersistModeDirtySecs: defaultPersistModeDirtySecs,
@@ -823,14 +872,23 @@ func normalizeTokenLinkLogin(cfg *Config) error {
 }
 
 func normalizeRRControl(cfg *Config) error {
-	if cfg.RRControl == "" {
-		cfg.RRControl = "no"
+	if cfg.RRControlLogging {
+		cfg.RRControl.Logging = true
 	}
-	switch cfg.RRControl {
+	if cfg.RRControl.MaskPasswords == nil && cfg.RRControlMaskPasswords != nil {
+		cfg.RRControl.MaskPasswords = cfg.RRControlMaskPasswords
+	}
+	if cfg.RRControl.NameCache == "" && cfg.RRControlNameCache != "" {
+		cfg.RRControl.NameCache = cfg.RRControlNameCache
+	}
+	if cfg.RRControl.Control == "" {
+		cfg.RRControl.Control = "no"
+	}
+	switch cfg.RRControl.Control {
 	case "off", "ask", "no", "yes":
 		return nil
 	default:
-		return fmt.Errorf("rrcontrol must be one of: off, ask, no, yes")
+		return fmt.Errorf("rrcontrol.control must be one of: off, ask, no, yes")
 	}
 }
 
