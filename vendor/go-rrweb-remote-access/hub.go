@@ -46,6 +46,8 @@ type client struct {
 	events     int64
 	payload    int64
 	watchSeq   int64
+	env        json.RawMessage
+	recorder   *recorder
 }
 
 type Conn struct {
@@ -57,6 +59,9 @@ type Conn struct {
 	wire             *countingConn
 	compressed       bool
 	awaitingSnapshot bool
+	clientIP         string
+	userAgent        string
+	origin           string
 }
 
 func (c *Conn) wireIn() int64 {
@@ -104,9 +109,11 @@ type inMsg struct {
 	Title    string          `json:"title"`
 	Target   string          `json:"target"`
 	Event    json.RawMessage `json:"event"`
+	Stream   string          `json:"stream"`
 	Control  json.RawMessage `json:"control"`
 	Result   json.RawMessage `json:"result"`
 	Accepted bool            `json:"accepted"`
+	Client   json.RawMessage `json:"client"`
 }
 
 type Hub struct {
@@ -439,7 +446,7 @@ func (h *Hub) removeConn(c *Conn) {
 			h.mu.Unlock()
 			return
 		}
-		if cl.watchers == 0 && len(h.pending[id]) == 0 {
+		if cl.watchers == 0 && len(h.pending[id]) == 0 && cl.recorder == nil {
 			delete(h.clients, id)
 			h.mu.Unlock()
 			h.broadcastList()
@@ -470,6 +477,8 @@ func (h *Hub) expireClient(id string, cl *client) {
 		h.mu.Unlock()
 		return
 	}
+	rec := cl.recorder
+	cl.recorder = nil
 	delete(h.clients, id)
 	pending := h.pending[id]
 	delete(h.pending, id)
@@ -481,6 +490,10 @@ func (h *Hub) expireClient(id string, cl *client) {
 		}
 	}
 	h.mu.Unlock()
+	if rec != nil {
+		rec.stop("expired")
+		h.broadcastRecording(id, false, rec.meta.File)
+	}
 
 	gone := map[string]any{"type": "client-gone", "target": id}
 	for _, s := range pending {
@@ -554,9 +567,15 @@ func (h *Hub) handleClient(c *Conn, m *inMsg) {
 			}
 			cl.info.URL = m.URL
 			cl.info.Title = m.Title
+			if len(m.Client) > 0 {
+				cl.env = append(cl.env[:0], m.Client...)
+			}
 		}
 		h.mu.Unlock()
 		h.broadcastList()
+		if h.autoRecord() {
+			h.startClientRecorder(c, true)
+		}
 	case "who-update":
 		h.mu.Lock()
 		if cl := h.clients[c.clientID]; cl != nil && cl.conn == c {
@@ -566,6 +585,10 @@ func (h *Hub) handleClient(c *Conn, m *inMsg) {
 		h.broadcastList()
 	case "rrweb":
 		if len(m.Event) == 0 {
+			return
+		}
+		if m.Stream == "archive" {
+			h.appendArchive(c, m.Event)
 			return
 		}
 		kind := eventType(m.Event)
@@ -641,6 +664,10 @@ func (h *Hub) handleClient(c *Conn, m *inMsg) {
 		}
 	case "invite-response":
 		h.inviteResponse(c.clientID, m.Accepted)
+	case "record-start":
+		h.startClientRecorder(c, false)
+	case "record-stop":
+		h.stopClientRecorderByConn(c, "manual")
 	}
 }
 
@@ -694,6 +721,79 @@ func (h *Hub) handleSupport(c *Conn, m *inMsg) {
 		c.send(h.namesPayload())
 	case "name-update":
 		h.setName(m.Target, m.Name)
+	case "record-start":
+		h.supportRecordStart(c)
+	case "record-stop":
+		h.supportRecordStop(c)
+	}
+}
+
+func (h *Hub) supportRecordStart(c *Conn) {
+	h.mu.Lock()
+	target := c.target
+	cl := h.clients[target]
+	if target == "" || cl == nil || cl.conn == nil {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "record-denied", "reason": "page is gone"})
+		return
+	}
+	if !h.cfg.ControlAllowRecording {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "record-denied", "reason": "recording is not allowed from the dashboard"})
+		return
+	}
+	if h.cfg.Record == "off" {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "record-denied", "reason": "recording is disabled"})
+		return
+	}
+	targetConn := cl.conn
+	h.mu.Unlock()
+
+	h.startClientRecorder(targetConn, true)
+
+	h.mu.Lock()
+	rec := cl.recorder
+	h.mu.Unlock()
+	if rec == nil {
+		c.send(map[string]any{"type": "record-denied", "reason": "recording could not start"})
+		return
+	}
+	h.broadcastRecording(target, true, rec.fileName())
+}
+
+func (h *Hub) supportRecordStop(c *Conn) {
+	h.mu.Lock()
+	target := c.target
+	cl := h.clients[target]
+	if target == "" || cl == nil || cl.conn == nil {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "record-denied", "reason": "page is gone"})
+		return
+	}
+	if !h.cfg.ControlAllowRecording {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "record-denied", "reason": "recording is not allowed from the dashboard"})
+		return
+	}
+	targetConn := cl.conn
+	h.mu.Unlock()
+
+	h.stopClientRecorderByConn(targetConn, "support")
+	h.broadcastRecording(target, false, "")
+}
+
+func (h *Hub) broadcastRecording(target string, active bool, file string) {
+	h.mu.Lock()
+	watchers := make([]*Conn, 0)
+	for s := range h.supports {
+		if s.target == target {
+			watchers = append(watchers, s)
+		}
+	}
+	h.mu.Unlock()
+	for _, s := range watchers {
+		s.send(map[string]any{"type": "recording", "target": target, "active": active, "file": file})
 	}
 }
 
@@ -830,6 +930,12 @@ func (h *Hub) attach(c *Conn, target string) {
 	info := cl.info
 	conn := cl.conn
 	canControl := h.cfg.Control != "no"
+	recording := cl.recorder != nil
+	recordFile := ""
+	if cl.recorder != nil {
+		recordFile = cl.recorder.fileName()
+	}
+	recordAllowed := h.cfg.ControlAllowRecording && h.cfg.Record != "off"
 	needSnapshot := !first && conn != nil
 	var startSeq int64
 	if first {
@@ -848,13 +954,16 @@ func (h *Hub) attach(c *Conn, target string) {
 		conn.send(map[string]any{"type": "full-snapshot"})
 	}
 	c.send(map[string]any{
-		"type":       "watch-started",
-		"target":     target,
-		"canControl": canControl,
-		"name":       info.Name,
-		"who":        info.Who,
-		"url":        info.URL,
-		"title":      info.Title,
+		"type":          "watch-started",
+		"target":        target,
+		"canControl":    canControl,
+		"recording":     recording,
+		"recordFile":    recordFile,
+		"recordAllowed": recordAllowed,
+		"name":          info.Name,
+		"who":           info.Who,
+		"url":           info.URL,
+		"title":         info.Title,
 	})
 	h.broadcastList()
 }

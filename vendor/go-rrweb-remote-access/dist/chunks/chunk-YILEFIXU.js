@@ -1,1 +1,0 @@
-var t=Object.defineProperty;var g=(o,n,e)=>n in o?t(o,n,{enumerable:!0,configurable:!0,writable:!0,value:e}):o[n]=e;var l=(o,n,e)=>g(o,typeof n!="symbol"?n+"":n,e);var i=!1;function r(o){i=o}function d(){return i}function f(...o){i&&console.log(...o)}function u(...o){i&&console.warn(...o)}export{l as a,r as b,d as c,f as d,u as e};

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Replay — rrweb</title>
+  <style>
+    :root { --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#26314b; --ink:#e6edf3; --muted:#8b98ad; --accent:#2f81f7; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 system-ui,sans-serif; height:100vh; display:flex; flex-direction:column; }
+    header { display:flex; align-items:center; gap:12px; padding:10px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+    header h1 { font-size:15px; margin:0; font-weight:600; }
+    header .meta { color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0; }
+    button, select, input { font:inherit; font-size:12px; border:1px solid var(--line); border-radius:7px; background:var(--panel2); color:var(--ink); padding:6px 10px; }
+    button { cursor:pointer; }
+    button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+    #copy-status { color:var(--muted); font-size:12px; min-width:120px; }
+    main { flex:1; min-height:0; display:flex; background:#fff; }
+    #player { flex:1; min-width:0; overflow:auto; background:#fff; }
+    #empty { margin:auto; color:var(--muted); }
+    .timeline { display:flex; align-items:center; gap:10px; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+    #seek { flex:1; min-width:0; padding:0; border:0; background:transparent; accent-color:var(--accent); cursor:pointer; }
+    #time { min-width:92px; text-align:right; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+    /* rrweb's Replayer uses these classes but the package does not inject its stylesheet. */
+    .replayer-wrapper { position:relative; }
+    .replayer-mouse { position:absolute; width:20px; height:20px; transition:left .05s linear,top .05s linear; background-size:contain; background-position:center center; background-repeat:no-repeat; background-image:url('data:image/svg+xml;base64,PHN2ZyBoZWlnaHQ9JzMwMHB4JyB3aWR0aD0nMzAwcHgnIGZpbGw9IiMwMDAwMDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgZGF0YS1uYW1lPSJMYXllciAxIiB2aWV3Qm94PSIwIDAgNTAgNTAiIHg9IjBweCIgeT0iMHB4Ij48dGl0bGU+RGVzaWduX3RucDwvdGl0bGU+PHBhdGggZD0iTTQ4LjcxLDQyLjkxTDM0LjA4LDI4LjI5LDQ0LjMzLDE4QTEsMSwwLDAsMCw0NCwxNi4zOUwyLjM1LDEuMDZBMSwxLDAsMCwwLDEuMDYsMi4zNUwxNi4zOSw0NGExLDEsMCwwLDAsMS42NS4zNkwyOC4yOSwzNC4wOCw0Mi45MSw0OC43MWExLDEsMCwwLDAsMS40MSwwbDQuMzgtNC4zOEExLDEsMCwwLDAsNDguNzEsNDIuOTFaTTQzLjYyLDQ2LjU4TDI5LDMyYTEsMSwwLDAsMC0xLjQxLDBsLTkuODUsOS44NUwzLjY5LDMuNjlsMzguMTIsMTRMMzIsMjcuNThBMSwxLDAsMCwwLDMyLDI5TDQ2LjU5LDQzLjYyWiI+PC9wYXRoPjwvc3ZnPg=='); border-color:transparent; }
+    .replayer-mouse::after { content:''; display:inline-block; width:20px; height:20px; background:rgb(73,80,246); border-radius:100%; transform:translate(-50%,-50%); opacity:.3; }
+    .replayer-mouse.active::after { animation:rrclick .2s ease-in-out 1; }
+    .replayer-mouse.touch-device { background-image:none; width:70px; height:70px; border-width:4px; border-style:solid; border-radius:100%; margin-left:-37px; margin-top:-37px; border-color:rgba(73,80,246,0); transition:left 0s linear,top 0s linear,border-color .2s ease-in-out; }
+    .replayer-mouse.touch-device.touch-active { border-color:rgba(73,80,246,1); transition:left .25s linear,top .25s linear,border-color .2s ease-in-out; }
+    .replayer-mouse.touch-device::after { opacity:0; }
+    .replayer-mouse.touch-device.active::after { animation:rrtouch .2s ease-in-out 1; }
+    .replayer-mouse-tail { position:absolute; pointer-events:none; }
+    @keyframes rrclick { 0% { opacity:.3; width:20px; height:20px } 50% { opacity:.5; width:10px; height:10px } }
+    @keyframes rrtouch { 0% { opacity:0; width:20px; height:20px } 50% { opacity:.5; width:10px; height:10px } }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Replay</h1>
+  <div class="meta" id="meta"></div>
+  <button class="primary" id="play" type="button">Play</button>
+  <button id="pause" type="button">Pause</button>
+  <select id="speed" aria-label="Playback speed">
+    <option value="0.5">0.5×</option>
+    <option value="1" selected>1×</option>
+    <option value="2">2×</option>
+    <option value="4">4×</option>
+    <option value="8">8×</option>
+  </select>
+  <button id="copy" type="button">Copy permanent URL</button>
+  <span id="copy-status"></span>
+</header>
+<div class="timeline">
+  <input id="seek" type="range" min="0" max="0" value="0" step="100" disabled aria-label="Seek replay">
+  <span id="time">0:00 / 0:00</span>
+</div>
+<main>
+  <div id="player"></div>
+  <div id="empty" hidden>No events.</div>
+</main>
+<script type="module">
+  // The replay page is served at <mount>/recording/<name>; resolve the
+  // dashboard mount from the path so relative assets work under any prefix.
+  const path = location.pathname;
+  const marker = '/recording/';
+  const at = path.indexOf(marker);
+  const root = at >= 0 ? path.slice(0, at) : path.replace(/\/[^/]*$/, '');
+  const config = document.createElement('script');
+  config.src = root + '/config.js';
+  config.onload = () => import(root + '/rc/replay.js');
+  config.onerror = () => import(root + '/rc/replay.js');
+  (document.head || document.documentElement).appendChild(config);
+</script>
+</body>
+</html>

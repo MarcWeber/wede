@@ -105,6 +105,15 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn := newConn(ws, role)
 	conn.wire = hc.conn
 	conn.compressed = hc.Header().Get("Sec-WebSocket-Extensions") != ""
+	conn.userAgent = r.Header.Get("User-Agent")
+	conn.origin = r.Header.Get("Origin")
+	if s.clientIP != nil {
+		conn.clientIP = s.clientIP(r)
+	} else if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
+		conn.clientIP = host
+	} else {
+		conn.clientIP = r.RemoteAddr
+	}
 
 	switch role {
 	case "client":

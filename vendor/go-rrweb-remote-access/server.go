@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-//go:embed all:dist web/remote-control.html web/test-page.html
+//go:embed all:dist web/remote-control.html web/test-page.html web/replay.html
 var assets embed.FS
 
 // Server owns the rrweb client registry and serves the bundled dashboard.
@@ -20,6 +20,7 @@ type Server struct {
 	hub          *Hub
 	authenticate func(http.Handler) http.Handler
 	isTeacher    func(*http.Request) bool
+	clientIP     func(*http.Request) string
 }
 
 // New creates a reusable rrweb remote-access server. Support connections are
@@ -30,27 +31,45 @@ func New(config Config, hooks Hooks) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	record, err := normalizeRecordMode(config.Record)
+	if err != nil {
+		return nil, err
+	}
 	if control != "off" && (hooks.Authenticate == nil || hooks.IsTeacher == nil) {
 		return nil, errSupportAuthRequired
+	}
+	if record != "off" && config.RecordingsDirectory == "" {
+		return nil, &configurationError{"record is enabled but recordings_directory is empty"}
 	}
 	compress := config.Compress
 	if compress == nil {
 		enabled := true
 		compress = &enabled
 	}
+	controlMask := config.ControlMaskPasswords
+	if controlMask == nil {
+		controlMask = config.MaskPasswords
+	}
+	recordMask := config.RecordMaskPasswords
 	cfg := &Config{
-		Control:       control,
-		Compress:      compress,
-		Logging:       config.Logging,
-		MaskPasswords: normalizeMaskPasswords(config.MaskPasswords),
-		NameCache:     config.NameCache,
-		AuthTokenKeys: append([]string(nil), config.AuthTokenKeys...),
+		Control:               control,
+		Record:                record,
+		ControlAllowRecording: config.ControlAllowRecording,
+		MaskPasswords:         normalizeMaskPasswords(config.MaskPasswords),
+		ControlMaskPasswords:  normalizeMaskPasswords(controlMask),
+		RecordMaskPasswords:   normalizeMaskPasswords(recordMask),
+		Compress:              compress,
+		Logging:               config.Logging,
+		NameCache:             config.NameCache,
+		RecordingsDirectory:   config.RecordingsDirectory,
+		AuthTokenKeys:         append([]string(nil), config.AuthTokenKeys...),
 	}
 	return &Server{
 		cfg:          cfg,
 		hub:          NewHub(cfg),
 		authenticate: hooks.Authenticate,
 		isTeacher:    hooks.IsTeacher,
+		clientIP:     hooks.ClientIP,
 	}, nil
 }
 
@@ -74,6 +93,49 @@ func (s *Server) SetControlMode(mode string) error {
 		s.hub.closeAll()
 	}
 	return nil
+}
+
+// SetRecordingsDirectory changes where new recordings are written.
+func (s *Server) SetRecordingsDirectory(dir string) {
+	s.hub.mu.Lock()
+	s.cfg.RecordingsDirectory = dir
+	s.hub.mu.Unlock()
+}
+
+// SetControlAllowRecording lets support watchers start/stop recordings.
+func (s *Server) SetControlAllowRecording(enabled bool) {
+	s.hub.mu.Lock()
+	s.cfg.ControlAllowRecording = enabled
+	s.hub.mu.Unlock()
+}
+
+// SetRecordMode changes the independent recording policy, suitable for a
+// config hot reload. Existing recordings keep running.
+func (s *Server) SetRecordMode(mode string) error {
+	record, err := normalizeRecordMode(mode)
+	if err != nil {
+		return err
+	}
+	s.hub.mu.Lock()
+	s.cfg.Record = record
+	s.hub.mu.Unlock()
+	return nil
+}
+
+// SetControlMaskPasswords toggles password masking for new live streams.
+func (s *Server) SetControlMaskPasswords(enabled bool) {
+	s.hub.mu.Lock()
+	value := enabled
+	s.cfg.ControlMaskPasswords = &value
+	s.hub.mu.Unlock()
+}
+
+// SetRecordMaskPasswords toggles password masking for new archive streams.
+func (s *Server) SetRecordMaskPasswords(enabled bool) {
+	s.hub.mu.Lock()
+	value := enabled
+	s.cfg.RecordMaskPasswords = &value
+	s.hub.mu.Unlock()
 }
 
 // SetName assigns a display name to an id ahead of time. A prepared link can
@@ -103,10 +165,13 @@ func (s *Server) SetCompress(enabled bool) {
 	s.cfg.Compress = &enabled
 }
 
+// SetMaskPasswords is a deprecated alias for the live/control stream. The
+// archive keeps its own setting.
 func (s *Server) SetMaskPasswords(enabled bool) {
 	s.hub.mu.Lock()
 	value := enabled
 	s.cfg.MaskPasswords = &value
+	s.cfg.ControlMaskPasswords = &value
 	s.hub.mu.Unlock()
 }
 
@@ -120,7 +185,7 @@ func (s *Server) SetLogging(enabled bool) {
 func (s *Server) enabled() bool {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
-	return s.cfg.Control != "off"
+	return s.cfg.Control != "off" || s.cfg.Record != "off" || s.cfg.RecordingsDirectory != ""
 }
 
 // Handler serves the dashboard and client endpoints relative to a mount point.
@@ -137,6 +202,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/chunks/", fileServer)
 	mux.HandleFunc("/remote-control", s.page("web/remote-control.html"))
 	mux.HandleFunc("/test-page", s.page("web/test-page.html"))
+	// The replay shell is public like the dashboard; the event data below is
+	// protected by support authentication.
+	mux.HandleFunc("/replay", s.page("web/replay.html"))
+	mux.Handle("/recordings", s.supportHandler(http.HandlerFunc(s.serveRecordings)))
+	mux.Handle("/recordings/", s.supportHandler(http.HandlerFunc(s.serveRecordingFile)))
+	mux.HandleFunc("/recording/", s.serveReplay)
 	mux.HandleFunc("/script.js", s.serveLoader)
 	mux.HandleFunc("/config.js", s.serveClientConfig)
 	mux.HandleFunc("/ws", s.handleWS)
@@ -199,7 +270,8 @@ const loaderJS = `(function () {
     if (value) mod.searchParams.set(key, value);
   }
   if (%t) mod.searchParams.set('logging', '1');
-  mod.searchParams.set('maskPasswords', '%s');
+  mod.searchParams.set('controlMaskPasswords', '%s');
+  mod.searchParams.set('recordMaskPasswords', '%s');
   var tag = document.createElement('script');
   tag.type = 'module';
   tag.src = mod.href;
@@ -216,10 +288,10 @@ func (s *Server) serveLoader(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	logging, maskPasswords, _ := s.clientConfig()
+	logging, controlMask, recordMask, _, _, _ := s.clientConfig()
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = fmt.Fprintf(w, loaderJS, logging, boolFlag(maskPasswords))
+	_, _ = fmt.Fprintf(w, loaderJS, logging, boolFlag(controlMask), boolFlag(recordMask))
 }
 
 func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +299,7 @@ func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	logging, maskPasswords, authTokenKeys := s.clientConfig()
+	logging, controlMask, recordMask, recordMode, allowControlRecording, authTokenKeys := s.clientConfig()
 	keysJSON, err := json.Marshal(authTokenKeys)
 	if err != nil {
 		keysJSON = []byte("[]")
@@ -236,21 +308,28 @@ func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = fmt.Fprintf(
 		w,
-		"window.__rrwRemoteLogging = %t;\nwindow.__rrwRemoteConfig = { logging: %t, maskPasswords: %t, authTokenKeys: %s };\n",
+		"window.__rrwRemoteLogging = %t;\nwindow.__rrwRemoteConfig = { logging: %t, controlMaskPasswords: %t, recordMaskPasswords: %t, maskPasswords: %t, record: %q, controlAllowRecording: %t, authTokenKeys: %s };\n",
 		logging,
 		logging,
-		maskPasswords,
+		controlMask,
+		recordMask,
+		controlMask,
+		recordMode,
+		allowControlRecording,
 		keysJSON,
 	)
 }
 
-func (s *Server) clientConfig() (logging, maskPasswords bool, authTokenKeys []string) {
+func (s *Server) clientConfig() (logging, controlMask, recordMask bool, recordMode string, allowControlRecording bool, authTokenKeys []string) {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	logging = s.cfg.Logging
-	maskPasswords = s.cfg.MaskPasswords == nil || *s.cfg.MaskPasswords
+	controlMask = s.cfg.ControlMaskPasswords == nil || *s.cfg.ControlMaskPasswords
+	recordMask = s.cfg.RecordMaskPasswords == nil || *s.cfg.RecordMaskPasswords
+	recordMode = s.cfg.Record
+	allowControlRecording = s.cfg.ControlAllowRecording
 	authTokenKeys = append(authTokenKeys, s.cfg.AuthTokenKeys...)
-	return logging, maskPasswords, authTokenKeys
+	return logging, controlMask, recordMask, recordMode, allowControlRecording, authTokenKeys
 }
 
 func boolFlag(value bool) string {

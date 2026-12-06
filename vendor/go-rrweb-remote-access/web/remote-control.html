@@ -37,7 +37,7 @@
   .empty a { color:var(--accent); }
   main.stage { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; }
   .toolbar { display:flex; align-items:center; gap:10px; min-height:38px; padding:6px 12px; background:var(--panel); border-bottom:1px solid var(--line); font-size:11px; white-space:nowrap; }
-  .status { flex:0 0 auto; color:var(--muted); }
+  .status { flex:0 1 auto; min-width:0; max-width:42vw; overflow:hidden; text-overflow:ellipsis; color:var(--muted); }
   .stats { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; color:var(--muted); }
   .page-link { flex:0 0 auto; max-width:22vw; overflow:hidden; text-overflow:ellipsis; color:var(--accent); }
   .btn { flex:0 0 auto; font:inherit; font-size:11px; border:0; border-radius:6px; padding:4px 8px; background:var(--accent); color:#fff; cursor:pointer; }
@@ -52,6 +52,10 @@
   body.viewer-only > .topbar, body.viewer-only .sidebar { display:none; }
   body.viewer-only .toolbar { min-height:30px; padding:4px 8px; }
   body.viewer-only .status, body.viewer-only #stop-btn { display:none; }
+  .auth-gate { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:30px; color:var(--muted); }
+  .auth-gate h2 { color:var(--ink); font-size:20px; margin:0 0 8px; }
+  .auth-gate p { margin:0; max-width:520px; }
+  body.not-authorized .tabs, body.not-authorized .layout, body.not-authorized .recordings-view { display:none !important; }
   dialog { border:1px solid var(--line); border-radius:12px; padding:18px; background:var(--panel); color:var(--ink); max-width:560px; width:calc(100vw - 40px); }
   dialog::backdrop { background:rgba(0,0,0,.55); }
   dialog h2 { margin:0 0 6px; font-size:16px; }
@@ -76,6 +80,24 @@
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#e5484d; }
   .dot.online { background:#3ecf8e; }
   .names-table .new-row td { background:rgba(47,129,247,.07); }
+  .tabs { display:flex; gap:4px; padding:0 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  .tab { font:inherit; font-size:12px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--muted); padding:8px 10px; cursor:pointer; }
+  .tab:hover { color:var(--ink); }
+  .tab.active { color:var(--ink); border-bottom-color:var(--accent); }
+  .recordings-view { flex:1; min-height:0; overflow:auto; padding:16px; }
+  .recordings-head { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .recordings-head h2 { font-size:15px; margin:0; }
+  .recordings-head .status { color:var(--muted); font-size:12px; flex:1; }
+  .recordings-table-wrap { border:1px solid var(--line); border-radius:8px; overflow:auto; }
+  .recordings-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .recordings-table th { position:sticky; top:0; background:var(--panel2); color:var(--muted); text-align:left; font-weight:600; padding:7px 9px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .recordings-table td { padding:6px 9px; border-bottom:1px solid rgba(38,49,75,.6); vertical-align:top; }
+  .recordings-table tr:last-child td { border-bottom:0; }
+  .recordings-table .title { max-width:34vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .recordings-table .badge { background:var(--panel2); color:var(--muted); }
+  .recordings-table .badge.active { background:#3ecf8e; color:#06271a; }
+  .recordings-table a { color:var(--accent); text-decoration:none; }
+  .recordings-table .muted { color:var(--muted); }
   dialog { max-height:90vh; overflow:auto; }
 </style>
 </head>
@@ -83,10 +105,18 @@
 <header class="topbar">
   <div class="brand">rrweb remote access</div>
   <div class="conn" id="conn-state">connecting…</div>
+  <div class="tabs">
+    <button class="tab active" id="tab-control" type="button">Remote Control</button>
+    <button class="tab" id="tab-recordings" type="button">Recordings</button>
+  </div>
   <div class="spacer"></div>
   <a class="link" href="test-page" target="_blank" rel="noopener">open test page ↗</a>
 </header>
-<div class="layout">
+<section class="auth-gate" id="auth-gate" hidden>
+  <h2>Not authorized</h2>
+  <p id="auth-gate-detail">Sign in with a teacher or support account to use remote control, manage IDs, or view recordings.</p>
+</section>
+<div class="layout" id="layout">
   <aside class="sidebar">
     <div class="sidebar-head"><span>Connected pages</span><span class="count" id="client-count">0</span></div>
     <div class="sidebar-tools">
@@ -105,6 +135,8 @@
       <div class="stats" id="stats"></div>
       <a class="page-link" id="page-link" target="_blank" rel="noopener" hidden></a>
       <div class="status" id="status"></div>
+      <button class="btn" id="record-start" type="button" hidden>Record</button>
+      <button class="btn ghost" id="record-stop" type="button" hidden>Stop recording</button>
       <button class="btn" id="stop-btn" type="button">Stop watching</button>
     </div>
     <div class="placeholder" id="placeholder">
@@ -114,6 +146,30 @@
     <div class="viewer" id="viewer" hidden></div>
   </main>
 </div>
+<section class="recordings-view" id="recordings-view" hidden>
+  <div class="recordings-head">
+    <h2>Recordings</h2>
+    <span class="status" id="recordings-status"></span>
+    <button class="btn ghost" id="recordings-refresh" type="button">Refresh</button>
+  </div>
+  <div class="recordings-table-wrap">
+    <table class="recordings-table">
+      <thead>
+        <tr>
+          <th>Open</th>
+          <th>Started</th>
+          <th>Page</th>
+          <th>Title / URL</th>
+          <th>Duration</th>
+          <th>Events</th>
+          <th>Size</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="recordings-body"></tbody>
+    </table>
+  </div>
+</section>
 <dialog id="generate-dialog">
   <h2>Append this to the URL</h2>
   <p>Open the page you want to debug with this parameter appended:</p>
