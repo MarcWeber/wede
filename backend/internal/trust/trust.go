@@ -3,9 +3,9 @@
 // servers). Project tooling executes host commands, so an untrusted workspace's
 // .wede/ config is ignored until the owner trusts it — this prevents a
 // collaborator (editor) from running code as the owner via a committed config
-// file. The owner's global ~/.wede/ config is always trusted.
+// file. The owner's global <data-dir>/ config is always trusted.
 //
-// The trusted set is persisted to ~/.wede/trusted.json (owner-controlled).
+// The trusted set is persisted to <data-dir>/trusted.json (owner-controlled).
 package trust
 
 import (
@@ -15,16 +15,14 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+
+	"wede/backend/internal/appdata"
 )
 
 var mu sync.Mutex
 
 func storePath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".wede", "trusted.json"), nil
+	return appdata.Path("trusted.json"), nil
 }
 
 func load() map[string]bool {

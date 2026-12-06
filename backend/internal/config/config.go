@@ -65,19 +65,33 @@ func (p *VisibleTabPolicy) UnmarshalJSON(data []byte) error {
 //
 //	rrcontrol:
 //	  control: yes
+//	  record: manual
 //	  mask_passwords: false
+//	  control_mask_passwords: false
+//	  record_mask_passwords: true
 //	  compress: true
 //	  logging: false
-//	  name_cache: ~/.wede/rrcontrol-names
+//	  name_cache: ./.wede/rrcontrol-names
+//	  recordings_directory: ./.wede/recordings
 //
 // The legacy scalar shorthand (rrcontrol: yes) is still accepted.
 type RRControlConfig struct {
 	// Control is off, no (watch only), ask (visitor consent), or yes (control).
 	Control string `json:"control,omitempty"`
-	// MaskPasswords hides password field values in the rrweb stream. wede
-	// defaults to false so support can fill login forms; the library default
-	// is true.
+	// Record is an independent recording state: off, always, or manual.
+	Record string `json:"record,omitempty"`
+	// ControlAllowRecording lets a support watcher start/stop recording from
+	// the dashboard. Requires record != off.
+	ControlAllowRecording bool `json:"control_allow_recording,omitempty"`
+	// MaskPasswords is a deprecated alias for the live stream only. The
+	// archive defaults to masking; use record_mask_passwords to override.
 	MaskPasswords *bool `json:"mask_passwords,omitempty"`
+	// ControlMaskPasswords hides password values in the live stream. wede
+	// defaults to false so support can fill login forms.
+	ControlMaskPasswords *bool `json:"control_mask_passwords,omitempty"`
+	// RecordMaskPasswords hides password values in the on-disk archive. wede
+	// defaults to true.
+	RecordMaskPasswords *bool `json:"record_mask_passwords,omitempty"`
 	// Compress enables permessage-deflate on the WebSocket stream. Nil means
 	// the library default (enabled).
 	Compress *bool `json:"compress,omitempty"`
@@ -85,6 +99,9 @@ type RRControlConfig struct {
 	Logging bool `json:"logging,omitempty"`
 	// NameCache is the append-only id->name file. Empty keeps names in memory.
 	NameCache string `json:"name_cache,omitempty"`
+	// RecordingsDirectory stores archive recordings. Empty uses
+	// <data-dir>/recordings when recording is enabled.
+	RecordingsDirectory string `json:"recordings_directory,omitempty"`
 }
 
 // UnmarshalJSON accepts either the mapping form or the legacy scalar mode.
@@ -143,6 +160,12 @@ type Config struct {
 	// Leave empty (default) for 'self' — blocks all cross-origin framing.
 	FrameAncestors string `json:"frame_ancestors,omitempty"`
 
+	// DotWede is the directory under which wede keeps its owner-controlled
+	// .wede state directory. The default "." stores state in ./.wede relative
+	// to the process working directory. Set WEDE_DATA_DIR to override the exact
+	// state directory, or set DotWede directly to a .wede path.
+	DotWede string `json:"dotwede,omitempty"`
+
 	// WorkspaceRoot is the base directory under which dynamic workspaces may be
 	// opened. Default (empty): the user's home directory. Override with the
 	// WEDE_WORKSPACE_ROOT environment variable or this config key.
@@ -196,6 +219,44 @@ func (c *Config) SessionTimeout() time.Duration {
 		return time.Duration(defaultSessionTimeoutHours) * time.Hour
 	}
 	return time.Duration(c.SessionTimeoutHours) * time.Hour
+}
+
+// DataDir returns the absolute owner-controlled state directory. DotWede names
+// the parent directory (default "."), so dotwede: ./ stores state in ./.wede.
+// A dotwede value whose final component is already .wede is used verbatim.
+// WEDE_DATA_DIR overrides the resolved path exactly.
+func (c *Config) DataDir() string {
+	if env := strings.TrimSpace(os.Getenv("WEDE_DATA_DIR")); env != "" {
+		clean := filepath.Clean(expandHomePath(env))
+		if abs, err := filepath.Abs(clean); err == nil {
+			clean = abs
+		}
+		return clean
+	}
+	raw := "."
+	if c != nil && strings.TrimSpace(c.DotWede) != "" {
+		raw = strings.TrimSpace(c.DotWede)
+	}
+	clean := filepath.Clean(expandHomePath(raw))
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	if filepath.Base(clean) == ".wede" {
+		return clean
+	}
+	return filepath.Join(clean, ".wede")
+}
+
+func expandHomePath(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if path == "~" {
+				return home
+			}
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
 }
 
 // WorkspaceConfig is one workspace template. A template is not a running
@@ -575,6 +636,7 @@ func (s *Store) build() (*Config, error) {
 		PersistModeDirtySecs: defaultPersistModeDirtySecs,
 		ViewImage:            "tab-viewer",
 		ViewPdf:              "tab-pdf-js",
+		DotWede:              ".",
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -788,6 +850,7 @@ func parse(data []byte) (*Config, error) {
 		PersistModeDirtySecs: defaultPersistModeDirtySecs,
 		ViewImage:            "tab-viewer",
 		ViewPdf:              "tab-pdf-js",
+		DotWede:              ".",
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -886,10 +949,21 @@ func normalizeRRControl(cfg *Config) error {
 	}
 	switch cfg.RRControl.Control {
 	case "off", "ask", "no", "yes":
-		return nil
 	default:
 		return fmt.Errorf("rrcontrol.control must be one of: off, ask, no, yes")
 	}
+	switch cfg.RRControl.Record {
+	case "":
+		cfg.RRControl.Record = "off"
+	case "off", "always", "manual":
+	case "on", "yes", "true":
+		cfg.RRControl.Record = "always"
+	case "no", "false":
+		cfg.RRControl.Record = "off"
+	default:
+		return fmt.Errorf("rrcontrol.record must be one of: off, always, manual")
+	}
+	return nil
 }
 
 func normalizeWorkspaceLocks(cfg *Config) error {

@@ -1,1 +1,12 @@
 private/
+# owner-controlled runtime state (dotwede), never commit
+lockout.json
+sessions.json
+tokens.json
+tab-sessions.json
+trusted.json
+wede-hosts.json
+tunnel.json
+recent.json
+rrcontrol-names
+recordings/

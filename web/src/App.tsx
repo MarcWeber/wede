@@ -74,6 +74,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [allowCustomDirectory, setAllowCustomDirectory] = useState<boolean | null>(null)
   const [rrControlMode, setRRControlMode] = useState<string | null>(null)
+  const [rrRecordMode, setRRRecordMode] = useState<string | null>(null)
   const [anonymousTemplates, setAnonymousTemplates] = useState<AnonymousWorkspaceTemplate[]>([])
   const [rrControlTabID] = useState(createRRControlTabID)
   const rrWhoRef = useRef('')
@@ -149,16 +150,18 @@ function App() {
     let cancelled = false
     fetch(`${apiBase()}/ui-config`)
       .then((r) => r.json())
-      .then((data: { workspace_allow_custom_directory?: unknown; rrcontrol?: unknown }) => {
+      .then((data: { workspace_allow_custom_directory?: unknown; rrcontrol?: unknown; rrcontrol_record?: unknown }) => {
         if (!cancelled) {
           setAllowCustomDirectory(data.workspace_allow_custom_directory === true)
           setRRControlMode(typeof data.rrcontrol === 'string' ? data.rrcontrol : 'off')
+          setRRRecordMode(typeof data.rrcontrol_record === 'string' ? data.rrcontrol_record : 'off')
         }
       })
       .catch(() => {
         if (!cancelled) {
           setAllowCustomDirectory(false)
           setRRControlMode('off')
+          setRRRecordMode('off')
         }
       })
     return () => { cancelled = true }
@@ -171,7 +174,7 @@ function App() {
   }, [token, username])
 
   useEffect(() => {
-    if (!rrControlMode || rrControlMode === 'off') return
+    if ((!rrControlMode || rrControlMode === 'off') && (!rrRecordMode || rrRecordMode === 'off')) return
     const script = document.createElement('script')
     const params = new URLSearchParams({ tab_id: rrControlTabID })
     if (rrWhoRef.current) params.set('who', rrWhoRef.current)
@@ -185,7 +188,7 @@ function App() {
       delete rrWindow.rrwebRemoteAccess
       script.remove()
     }
-  }, [rrControlMode, rrControlTabID])
+  }, [rrControlMode, rrRecordMode, rrControlTabID])
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
@@ -302,7 +305,7 @@ function App() {
   // Wait for the workspace list before deciding what to show. The ui-config
   // flag is needed first so ?workspace=directory: links can resolve without
   // flashing the chooser.
-  if (loading || !workspacesApi.ready || allowCustomDirectory === null || rrControlMode === null || resolvingCustomDir ||
+  if (loading || !workspacesApi.ready || allowCustomDirectory === null || rrControlMode === null || rrRecordMode === null || resolvingCustomDir ||
       (workspaceLinkTarget && !workspaceLinkHandled) || claim === 'checking') {
     return (
       <div className="min-h-screen bg-bg-tertiary flex items-center justify-center">
@@ -380,6 +383,7 @@ function App() {
       guest={guest}
       teacher={teacher}
       rrControlMode={rrControlMode}
+      rrControlRecord={rrRecordMode}
       debug={debug}
       collabContext={collabContext}
       tabViewState={tabViewState}

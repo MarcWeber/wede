@@ -86,6 +86,7 @@ export interface IDEProps {
   guest?: boolean
   teacher?: boolean
   rrControlMode?: string | null
+  rrControlRecord?: string | null
   debug?: boolean
   collabContext?: string | null
   tabViewState?: string | null
@@ -316,12 +317,14 @@ interface FetchedTabContent {
   size?: number
 }
 
-export default function IDE({ token, authFetch, onLogout, workspace, home, allowCustomDirectory, workspacesApi, workspaceId, username, onUsernameChange, role, guest = false, teacher = false, rrControlMode = null, debug = false, collabContext = null, tabViewState = null }: IDEProps) {
+export default function IDE({ token, authFetch, onLogout, workspace, home, allowCustomDirectory, workspacesApi, workspaceId, username, onUsernameChange, role, guest = false, teacher = false, rrControlMode = null, rrControlRecord = null, debug = false, collabContext = null, tabViewState = null }: IDEProps) {
   const isMobile = useMobile()
   const { desktopMode, setDesktopMode } = useDesktopMode()
   const { scale: uiScale, orientation: uiOrientation, active: activeUiScale, isSet: uiScaleIsSet, enabled: uiScaleEnabled, setEnabled: setUiScaleEnabled, updateScale: updateUiScale } = useUiScale()
   const { isDark, toggle: toggleTheme } = useTheme()
-  const rrControlEnabled = rrControlMode !== null && rrControlMode !== 'off'
+  const rrControlAvailable =
+    (rrControlMode !== null && rrControlMode !== 'off') ||
+    (rrControlRecord !== null && rrControlRecord !== 'off')
 
   // Single state object — the only source of truth for all IDE layout.
   // One setState call restores everything from the server, no race conditions.
@@ -399,7 +402,8 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         const num = lt.name.replace('term-', '')
         return `term:${num}`
       }
-      if (lt.type === 'web') return lt.name
+      // Browser tab: name is the tab path (`browser:1`), entry ID is `web:<path>`.
+      if (lt.type === 'web') return `web:${lt.name}`
       // View tabs: name is the kind, entry ID is "view:kind"
       if (lt.type === 'settings' || lt.type === 'git' || lt.type === 'help' || lt.type === 'rrcontrol' ||
           lt.type === 'chat' || lt.type === 'session-tabs' || lt.type === 'code') {
@@ -536,8 +540,23 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         if (lt.type === 'search' || lt.type === 'api' || lt.type === 'log' ||
             lt.type === 'term' || lt.type === 'settings' || lt.type === 'git' ||
             lt.type === 'help' || lt.type === 'chat' || lt.type === 'session-tabs' || lt.type === 'rrcontrol') continue
+        if (lt.type === 'web') {
+          const url = lt.url || 'https://wede.vulos.org'
+          restoredTabs.push({
+            id: lt.id,
+            path: lt.name,
+            name: urlToName(url),
+            type: 'browser',
+            url,
+            content: '',
+            originalContent: '',
+            modified: false,
+          })
+          const match = /^browser:(\d+)$/.exec(lt.name)
+          if (match) browserIdCounter = Math.max(browserIdCounter, Number(match[1]))
+          continue
+        }
         const tab: Tab = { id: lt.id, path: fileKey(workspaceId, lt.name), name: lt.name, rel: lt.name, workspaceId }
-        if (lt.type === 'browser') { tab.type = 'browser'; tab.url = lt.name }
         restoredTabs.push(tab)
       }
       if (container.attached) {
@@ -578,10 +597,13 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       }
     }
 
-    // Derive activeTab from focused tab entry
-    const restoredActiveTab = focusedTabEntryId ? focusedTabEntryId : null
-    // Derive activeShell from focused tab entry
-    const restoredActiveShell = focusedTabEntryId || ''
+    // activeShell is the unified selected tab. activeTab is only the
+    // file/browser path, so don't put `term:…` / `view:…` ids into it.
+    const focusedId = focusedTabEntryId as string | null
+    const restoredActiveShell = focusedId || ''
+    let restoredActiveTab: string | null = null
+    if (focusedId?.startsWith('file:')) restoredActiveTab = focusedId.slice('file:'.length)
+    else if (focusedId?.startsWith('web:')) restoredActiveTab = focusedId.slice('web:'.length)
 
     if (debug) {
       logInitRestore({ tabs: restoredTabs.length, containers: restoredContainers.length, activeTab: restoredActiveTab })
@@ -708,7 +730,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
         if (e.searchId != null) return { id: tabId, type: 'search', name: `search:${e.searchId}` }
         if (e.apiId != null) return { id: tabId, type: 'api', name: `api:${e.apiId}` }
         if (e.logId != null) return { id: tabId, type: 'log', name: `log:${e.logId}` }
-        if (e.webPath) return { id: tabId, type: 'web', name: e.webPath }
+        if (e.webPath) return { id: tabId, type: 'web', name: e.webPath, url: e.webUrl }
         if (e.kind === 'settings') return { id: tabId, type: 'settings', name: 'settings' }
         if (e.kind === 'git') return { id: tabId, type: 'git', name: 'git' }
         if (e.kind === 'help') return { id: tabId, type: 'help', name: 'help' }
@@ -744,6 +766,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       if (e.filePath) return { id: tabId, type: 'file', name: e.filePath.split(String.fromCharCode(0))[1] }
       if (e.termId != null) return { id: tabId, type: 'term', name: `term-${e.termId}` }
       if (e.fileId != null) return { id: tabId, type: 'files', name: `files:${e.fileId}` }
+      if (e.webPath) return { id: tabId, type: 'web', name: e.webPath, url: e.webUrl }
       if (e.kind === 'settings') return { id: tabId, type: 'settings', name: 'settings' }
       if (e.kind === 'git') return { id: tabId, type: 'git', name: 'git' }
       if (e.kind === 'help') return { id: tabId, type: 'help', name: 'help' }
@@ -752,7 +775,11 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       if (e.kind === 'code') return { id: tabId, type: 'code', name: 'code' }
       return { id: tabId, type: e.kind || 'code', name: e.id }
     })
-    const rootActiveEntry = rootEntries.filter((e) => e.kind !== 'container').find((e) => e.id === activeTab)
+    // activeShell is the unified selected tab (terminal, settings, web, file…).
+    // activeTab only tracks file/browser tabs, so prefer activeShell here or a
+    // reload silently forgets that e.g. a terminal/settings tab was focused.
+    const focusedEntry = entries.find((e) => e.id === activeShell) ?? entries.find((e) => e.id === activeTab)
+    const rootActiveEntry = rootEntries.filter((e) => e.kind !== 'container').find((e) => e.id === focusedEntry?.id)
     const rootSelectedTab = rootActiveEntry ? entryIdToTabId.get(rootActiveEntry.id) : undefined
     const rootContainer: LayoutContainer = { tabs: rootTabs }
     if (rootSelectedTab) rootContainer.selected_tab = rootSelectedTab
@@ -816,7 +843,6 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     const layoutRoot: LayoutRoot = { next_tab_id: nextTabId, main: rootContainer }
     if (floating.length > 0) layoutRoot.floating = floating
     // focused_tab_id: the globally focused tab across all containers
-    const focusedEntry = entries.find((e) => e.id === activeTab)
     const focusedTabId = focusedEntry ? entryIdToTabId.get(focusedEntry.id) : undefined
     if (focusedTabId) layoutRoot.focused_tab_id = focusedTabId
 
@@ -1045,6 +1071,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     icon: ViewTab['icon']
     filePath?: string
     webPath?: string
+    webUrl?: string
     fileId?: number
     apiId?: number
     termId?: number
@@ -1071,7 +1098,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
     }
     if (visible.web) {
       for (const t of tabs.filter((t) => t.type === 'browser')) {
-        list.push({ id: `web:${t.path}`, kind: 'web', title: t.name || 'Web', icon: Globe, webPath: t.path })
+        list.push({ id: `web:${t.path}`, kind: 'web', title: t.name || 'Web', icon: Globe, webPath: t.path, webUrl: t.url })
       }
     }
     if (visible.git) pushView('git', 'Git', GitBranch)
@@ -1366,10 +1393,10 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       if (policy === 'false') merged[kind] = false
       else if (policy === 'force' || policy === 'force-visible') merged[kind] = true
     }
-    if (rrControlEnabled && teacher && visibleTabTypes?.rrcontrol !== 'false') merged.rrcontrol = true
+    if (rrControlAvailable && teacher && visibleTabTypes?.rrcontrol !== 'false') merged.rrcontrol = true
     else merged.rrcontrol = false
     return merged
-  }, [visibleTabTypes, localVisibleTabTypes, rrControlEnabled, teacher])
+  }, [visibleTabTypes, localVisibleTabTypes, rrControlAvailable, teacher])
 
   useEffect(() => {
     if (!visibleTabTypes) return
@@ -3453,7 +3480,7 @@ export default function IDE({ token, authFetch, onLogout, workspace, home, allow
       onOpenSharedTab={(rel) => { void openFile({ path: rel, rel, workspaceId }) }}
       selfId={selfId}
       teacher={teacher}
-      onOpenRemoteControl={rrControlEnabled && mergedVisibleTabTypes.rrcontrol !== false ? () => {
+      onOpenRemoteControl={rrControlAvailable && mergedVisibleTabTypes.rrcontrol !== false ? () => {
         const viewer = window.open(`${basePath()}/remote-control`, '_blank')
         if (viewer) viewer.opener = null
       } : undefined}

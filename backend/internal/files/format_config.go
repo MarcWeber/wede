@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wede/backend/internal/appdata"
 	"wede/backend/internal/trust"
 )
 
@@ -26,16 +27,14 @@ type formatterConfig struct {
 }
 
 // loadFormatters builds the active formatter map: the owner's global
-// ~/.wede/formatters.json always applies, and the workspace's committed
+// <data-dir>/formatters.json always applies, and the workspace's committed
 // <root>/.wede/formatters.json is merged on top (overriding by extension) only
 // when the owner has trusted the workspace — because a formatter runs a host
 // command, so an untrusted project file must not be executed. Keys are
 // extensions, normalised to lower-case without a leading dot.
 func loadFormatters(root string) map[string]formatterSpec {
 	out := map[string]formatterSpec{}
-	if home, err := os.UserHomeDir(); err == nil {
-		mergeFormatterFile(out, filepath.Join(home, ".wede", "formatters.json"))
-	}
+	mergeFormatterFile(out, appdata.Path("formatters.json"))
 	if root != "" && trust.IsTrusted(root) {
 		mergeFormatterFile(out, filepath.Join(root, ".wede", "formatters.json"))
 	}

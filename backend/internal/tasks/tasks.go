@@ -1,5 +1,5 @@
 // Package tasks serves the owner's named run/build/test commands from
-// ~/.wede/tasks.json. The commands themselves run client-side in a terminal
+// <data-dir>/tasks.json. The commands themselves run client-side in a terminal
 // (PTY), so this package only parses + lists them — it never executes anything.
 //
 // Owner-controlled + global by design: a task is an arbitrary host command, so
@@ -14,10 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"wede/backend/internal/appdata"
 	"wede/backend/internal/trust"
 )
 
-// Task is one named command from ~/.wede/tasks.json.
+// Task is one named command from <data-dir>/tasks.json.
 type Task struct {
 	Name    string `json:"name"`
 	Command string `json:"command"`
@@ -28,14 +29,12 @@ type config struct {
 	Tasks []Task `json:"tasks"`
 }
 
-// Load returns the active task list: the owner's global ~/.wede/tasks.json plus
+// Load returns the active task list: the owner's global <data-dir>/tasks.json plus
 // the workspace's committed <root>/.wede/tasks.json — the latter only when the
 // owner has trusted the workspace, since a task runs a host command.
 func Load(root string) []Task {
 	var out []Task
-	if home, err := os.UserHomeDir(); err == nil {
-		out = append(out, loadFile(filepath.Join(home, ".wede", "tasks.json"))...)
-	}
+	out = append(out, loadFile(appdata.Path("tasks.json"))...)
 	if root != "" && trust.IsTrusted(root) {
 		out = append(out, loadFile(filepath.Join(root, ".wede", "tasks.json"))...)
 	}

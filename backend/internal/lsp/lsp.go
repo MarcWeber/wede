@@ -51,7 +51,7 @@ type langServer struct {
 }
 
 // knownServers is the built-in table of supported languages, extensible at
-// startup via LoadConfig (see ~/.wede/lsp.json). All binaries are located via
+// startup via LoadConfig (see <data-dir>/lsp.json). All binaries are located via
 // exec.LookPath — none are hard-coded paths. LoadConfig is called once before
 // serving, so reads during request handling need no lock.
 var knownServers = map[string]langServer{
@@ -62,7 +62,7 @@ var knownServers = map[string]langServer{
 	"rust":       {bin: "rust-analyzer", args: []string{}, exts: []string{"rs"}},
 }
 
-// ConfigServer is one user-defined language server in ~/.wede/lsp.json.
+// ConfigServer is one user-defined language server in <data-dir>/lsp.json.
 type ConfigServer struct {
 	Command    string   `json:"command"`
 	Args       []string `json:"args"`

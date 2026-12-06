@@ -8,7 +8,7 @@
 //
 // Security: the adapter binary is located via exec.LookPath (no injected paths);
 // the working directory is always the validated workspace root. Built-in
-// adapters cover the common languages; more can be added via ~/.wede/debug.json
+// adapters cover the common languages; more can be added via <data-dir>/debug.json
 // (global) or a trusted workspace's .wede/debug.json — a debug adapter runs host
 // code, so project config is honoured only when the owner trusts the workspace.
 package dap
@@ -28,6 +28,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"wede/backend/internal/appdata"
 	"wede/backend/internal/trust"
 )
 
@@ -61,16 +62,14 @@ type debugConfig struct {
 }
 
 // resolveAdapters builds the active adapter table: built-ins, then the owner's
-// global ~/.wede/debug.json, then the workspace's committed .wede/debug.json
+// global <data-dir>/debug.json, then the workspace's committed .wede/debug.json
 // (only if the workspace is trusted, since adapters run host code).
 func resolveAdapters(root string) map[string]adapter {
 	out := make(map[string]adapter, len(builtins))
 	for k, v := range builtins {
 		out[k] = v
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		mergeAdapterFile(out, filepath.Join(home, ".wede", "debug.json"))
-	}
+	mergeAdapterFile(out, appdata.Path("debug.json"))
 	if root != "" && trust.IsTrusted(root) {
 		mergeAdapterFile(out, filepath.Join(root, ".wede", "debug.json"))
 	}

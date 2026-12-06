@@ -2,13 +2,15 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { workspaceUrl } from '../api'
 import type { AuthFetch } from '../types'
 
-// Recursive layout format — spec's LAYOUT_STATE exactly.
-// No extra fields. The tree IS the layout.
+// Recursive layout format — spec's LAYOUT_STATE plus a URL for browser tabs.
+// For `web` tabs `name` is the stable browser id (`browser:1`) and `url` is the
+// last loaded page; older sessions restore with a default URL.
 
 export interface LayoutTab {
   id: number
   type: string
   name: string
+  url?: string
   dim?: [number, number]
 }
 

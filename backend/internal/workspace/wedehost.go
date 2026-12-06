@@ -8,20 +8,21 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"wede/backend/internal/appdata"
 )
 
 // The .wede directory (chat history, saved API requests, etc.) lives at the
 // workspace root by default. When a workspace contains several projects, the
 // owner can choose which one hosts .wede so it's committed into that project's
 // repo. The choice is a workspace-root-relative folder ("" = root) persisted in
-// ~/.wede/wede-hosts.json keyed by absolute root path (workspaces are otherwise
+// <data-dir>/wede-hosts.json keyed by absolute root path (workspaces are otherwise
 // in-memory), and changing it MOVES the existing .wede contents.
 
 var wedeHostMu sync.Mutex
 
 func wedeHostsFile() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".wede", "wede-hosts.json")
+	return appdata.Path("wede-hosts.json")
 }
 
 func loadWedeHostMap() map[string]string {
@@ -48,8 +49,7 @@ func saveWedeHostFor(root, rel string) {
 	} else {
 		m[root] = rel
 	}
-	home, _ := os.UserHomeDir()
-	_ = os.MkdirAll(filepath.Join(home, ".wede"), 0o700)
+	_ = os.MkdirAll(appdata.Dir(), 0o700)
 	data, _ := json.MarshalIndent(m, "", "  ")
 	_ = os.WriteFile(wedeHostsFile(), data, 0o600)
 }

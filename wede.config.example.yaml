@@ -4,6 +4,12 @@
 # Branding name shown in the UI (default: "wede").
 # branding: "My IDE"
 
+# Directory under which wede keeps its owner-controlled .wede state directory.
+# Default "." → ./.wede next to the process working directory. Set the env var
+# WEDE_DATA_DIR to override the exact state directory. A value ending in .wede
+# is used verbatim.
+# dotwede: ./
+
 # Minimum password length (0 to disable, default 12).
 min_password_chars: 12
 
@@ -29,16 +35,27 @@ rrcontrol:
   # off: disabled; no: watch only; ask: visitor approves each watch;
   # yes: watch and control immediately.
   control: no
-  # Hide password field values in the rrweb stream. wede defaults to false so
-  # support can fill login forms; true disables remote password entry.
-  mask_passwords: false
+  # Independent archive recording: off (no recordings), always (record every
+  # connecting page), or manual (host API calls startRecording()).
+  record: off
+  # Let support start/stop recording from the dashboard while watching.
+  # Requires record to be manual (or always, to stop/restart).
+  control_allow_recording: false
+  # Hide password values per stream. Control (live) defaults to false so support
+  # can fill login forms; record (archive) defaults to true.
+  # mask_passwords (deprecated) aliases live masking only; the archive stays masked.
+  control_mask_passwords: false
+  record_mask_passwords: true
   # permessage-deflate on the rrweb WebSocket. Defaults to true.
   compress: true
   # Verbose rrweb/control diagnostics. Off by default.
   logging: false
   # Append-only file mapping prepared ids to names. Empty keeps names in memory
-  # only; the default is ~/.wede/rrcontrol-names.
-  # name_cache: ~/.wede/rrcontrol-names
+  # only; the default is <data-dir>/rrcontrol-names.
+  # name_cache: ./.wede/rrcontrol-names
+  # Where .rrweb archives and .json metadata are written. Empty uses
+  # <data-dir>/recordings when record is enabled.
+  # recordings_directory: ./.wede/recordings
 
 # Global owner password (required if "users" is empty).
 # When "users" is configured, each user logs in with their own password.

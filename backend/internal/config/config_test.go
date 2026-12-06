@@ -34,6 +34,9 @@ func TestParseDefaults(t *testing.T) {
 	if cfg.RRControl.Control != "no" {
 		t.Errorf("RRControl.Control = %q, want default no", cfg.RRControl.Control)
 	}
+	if cfg.RRControl.Record != "off" {
+		t.Errorf("RRControl.Record = %q, want default off", cfg.RRControl.Record)
+	}
 	if cfg.SessionTimeoutHours != 24 {
 		t.Errorf("SessionTimeoutHours = %d, want default 24", cfg.SessionTimeoutHours)
 	}
@@ -165,8 +168,10 @@ func TestParseRRControlModes(t *testing.T) {
 
 func TestParseRRControlMapping(t *testing.T) {
 	cfg, err := parse([]byte(`{"password":"x","rrcontrol":{
-		"control":"ask","mask_passwords":false,"compress":false,
-		"logging":true,"name_cache":"/tmp/names"}}`))
+		"control":"ask","record":"manual","control_allow_recording":true,"mask_passwords":false,
+		"control_mask_passwords":false,"record_mask_passwords":true,
+		"compress":false,"logging":true,"name_cache":"/tmp/names",
+		"recordings_directory":"/tmp/recordings"}}`))
 	if err != nil {
 		t.Fatalf("parse rrcontrol mapping: %v", err)
 	}
@@ -176,6 +181,21 @@ func TestParseRRControlMapping(t *testing.T) {
 	if cfg.RRControl.MaskPasswords == nil || *cfg.RRControl.MaskPasswords {
 		t.Error("mask_passwords = nil/true, want false")
 	}
+	if cfg.RRControl.ControlMaskPasswords == nil || *cfg.RRControl.ControlMaskPasswords {
+		t.Error("control_mask_passwords = nil/true, want false")
+	}
+	if cfg.RRControl.RecordMaskPasswords == nil || !*cfg.RRControl.RecordMaskPasswords {
+		t.Error("record_mask_passwords = nil/false, want true")
+	}
+	if cfg.RRControl.Record != "manual" {
+		t.Errorf("record = %q, want manual", cfg.RRControl.Record)
+	}
+	if !cfg.RRControl.ControlAllowRecording {
+		t.Error("control_allow_recording = false, want true")
+	}
+	if cfg.RRControl.RecordingsDirectory != "/tmp/recordings" {
+		t.Errorf("recordings_directory = %q, want /tmp/recordings", cfg.RRControl.RecordingsDirectory)
+	}
 	if cfg.RRControl.Compress == nil || *cfg.RRControl.Compress {
 		t.Error("compress = nil/true, want false")
 	}
@@ -184,6 +204,30 @@ func TestParseRRControlMapping(t *testing.T) {
 	}
 	if cfg.RRControl.NameCache != "/tmp/names" {
 		t.Errorf("name_cache = %q, want /tmp/names", cfg.RRControl.NameCache)
+	}
+}
+
+func TestParseRRControlRecordModes(t *testing.T) {
+	for input, want := range map[string]string{
+		"":       "off",
+		"off":    "off",
+		"always": "always",
+		"manual": "manual",
+		"yes":    "always",
+		"true":   "always",
+		"no":     "off",
+		"false":  "off",
+	} {
+		cfg, err := parse([]byte(`{"password":"x","rrcontrol":{"record":"` + input + `"}}`))
+		if err != nil {
+			t.Fatalf("parse record %q: %v", input, err)
+		}
+		if cfg.RRControl.Record != want {
+			t.Errorf("record %q = %q, want %q", input, cfg.RRControl.Record, want)
+		}
+	}
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"record":"maybe"}}`)); err == nil {
+		t.Fatal("expected invalid record mode to be rejected")
 	}
 }
 
@@ -565,5 +609,38 @@ func TestWorkspaceAllowCustomDirectoryDefaultAndOptIn(t *testing.T) {
 	}
 	if !cfg.WorkspaceAllowCustomDirectory {
 		t.Error("workspace_allow_custom_directory:true was not parsed")
+	}
+}
+
+func TestDataDir(t *testing.T) {
+	t.Setenv("WEDE_DATA_DIR", "")
+	cfg, err := parse([]byte(`{"password":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ := os.Getwd()
+	if got, want := cfg.DataDir(), filepath.Join(cwd, ".wede"); got != want {
+		t.Errorf("default DataDir = %q, want %q", got, want)
+	}
+
+	cfg, err = parse([]byte(`{"password":"x","dotwede":"/tmp/wede-state"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.DataDir(), "/tmp/wede-state/.wede"; got != want {
+		t.Errorf("custom DataDir = %q, want %q", got, want)
+	}
+
+	cfg, err = parse([]byte(`{"password":"x","dotwede":"/tmp/wede-state/.wede"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cfg.DataDir(), "/tmp/wede-state/.wede"; got != want {
+		t.Errorf("exact .wede DataDir = %q, want %q", got, want)
+	}
+
+	t.Setenv("WEDE_DATA_DIR", "/tmp/override")
+	if got := cfg.DataDir(); got != "/tmp/override" {
+		t.Errorf("env override = %q, want /tmp/override", got)
 	}
 }

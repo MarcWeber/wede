@@ -15,7 +15,7 @@
 // (direct bind + reverse proxy).
 //
 // The Manager wraps the provider: it persists the owner's config
-// (~/.wede/tunnel.json), constructs the provider with LocalAddr pinned to
+// (<data-dir>/tunnel.json), constructs the provider with LocalAddr pinned to
 // wede's own loopback listen address, and delegates Start/Stop/status/PublicURL.
 //
 // This is an owner-only feature: publishing wede to the internet is privileged.
@@ -26,8 +26,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
 	"strings"
 	"sync"
+	"wede/backend/internal/appdata"
 )
 
 // Status is the tunnel's lifecycle state. Values match the provider's Status.
@@ -53,7 +55,7 @@ type Tunnel interface {
 
 var _ Tunnel = (*Manager)(nil)
 
-// Config is the owner-supplied tunnel configuration (persisted to ~/.wede/tunnel.json).
+// Config is the owner-supplied tunnel configuration (persisted to <data-dir>/tunnel.json).
 //
 // These fields describe the shipped default provider (an Ephor server:
 // ServerURL/Token/Name). An alternate Provider is free to interpret them
@@ -72,7 +74,7 @@ type Config struct {
 // Manager owns the tunnel Provider's lifecycle. Safe for concurrent use.
 type Manager struct {
 	localAddr   string // wede's loopback listen addr, e.g. "127.0.0.1:9090"
-	dataDir     string // ~/.wede
+	dataDir     string // <data-dir>
 	newProvider ProviderFactory
 
 	mu       sync.Mutex
@@ -88,7 +90,12 @@ type Manager struct {
 // listen address (host:port) and MUST be loopback. It loads any persisted
 // config.
 func New(localAddr string) *Manager {
-	return NewWithProvider(localAddr, DefaultProviderFactory)
+	return NewWithDataDir(localAddr, appdata.Dir())
+}
+
+// NewWithDataDir is New with an explicit persistence directory.
+func NewWithDataDir(localAddr, dataDir string) *Manager {
+	return newManager(localAddr, dataDir, DefaultProviderFactory)
 }
 
 // NewWithProvider is New, but with an explicit ProviderFactory — the seam for
@@ -97,8 +104,10 @@ func New(localAddr string) *Manager {
 // agent. Callers of the returned *Manager (main.go, the HTTP handlers) are
 // unaffected either way.
 func NewWithProvider(localAddr string, factory ProviderFactory) *Manager {
-	home, _ := os.UserHomeDir()
-	dataDir := filepath.Join(home, ".wede")
+	return newManager(localAddr, appdata.Dir(), factory)
+}
+
+func newManager(localAddr, dataDir string, factory ProviderFactory) *Manager {
 	m := &Manager{localAddr: localAddr, dataDir: dataDir, newProvider: factory}
 	m.loadConfig()
 	return m

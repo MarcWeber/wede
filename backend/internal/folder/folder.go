@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"wede/backend/internal/appdata"
 )
 
 type Manager struct {
@@ -120,8 +122,11 @@ func ValidateRoot(path, allowedBase string) (string, error) {
 }
 
 func New(defaultPath string) *Manager {
-	home, _ := os.UserHomeDir()
-	dataDir := filepath.Join(home, ".wede")
+	return NewWithDataDir(defaultPath, appdata.Dir())
+}
+
+// NewWithDataDir is New with an explicit persistence directory.
+func NewWithDataDir(defaultPath, dataDir string) *Manager {
 	os.MkdirAll(dataDir, 0755)
 
 	m := &Manager{

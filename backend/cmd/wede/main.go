@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"wede/backend/internal/appdata"
 	"wede/backend/internal/auth"
 	"wede/backend/internal/collab"
 	"wede/backend/internal/config"
@@ -123,18 +124,22 @@ func main() {
 	for _, src := range cfgStore.Sources() {
 		log.Printf("config layer: %s", src)
 	}
+	dataDir := cfg.DataDir()
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		log.Fatalf("data directory %s: %v", dataDir, err)
+	}
+	appdata.SetDir(dataDir)
+	log.Printf("data directory: %s", dataDir)
 
 	// Keep the last 1000 log lines for the UI log_view tab (T8). This tees to
 	// stderr, so the normal container log is unchanged.
 	logBuffer := logbuf.New(os.Stderr, 1000)
 	log.SetOutput(logBuffer)
 
-	// Optional user-defined language servers (~/.wede/lsp.json) — add LSP support
-	// for any language without recompiling. Missing file is fine.
-	if home, err := os.UserHomeDir(); err == nil {
-		if err := lsp.LoadConfig(filepath.Join(home, ".wede", "lsp.json")); err != nil {
-			log.Printf("lsp config: %v", err)
-		}
+	// Optional user-defined language servers (<data-dir>/lsp.json) — add LSP
+	// support for any language without recompiling. Missing file is fine.
+	if err := lsp.LoadConfig(filepath.Join(dataDir, "lsp.json")); err != nil {
+		log.Printf("lsp config: %v", err)
 	}
 
 	if *portFlag != "" {
@@ -149,7 +154,7 @@ func main() {
 		defaultPath = args[0]
 	}
 
-	rootFolder := folder.New(defaultPath)
+	rootFolder := folder.NewWithDataDir(defaultPath, dataDir)
 	// Confine runtime folder-open / workspace-create requests to the configured
 	// allowed base (default: $HOME). The boot path above is the owner's explicit
 	// launch choice and is intentionally exempt from this restriction.
@@ -159,28 +164,36 @@ func main() {
 	// as the default workspace so the solo-user case works with zero setup; additional
 	// projects can be opened as further workspaces via /api/workspaces.
 	wsMgr := workspace.NewManager(cfg.FrameAncestors, cfg.WorkspaceRoot)
-	rrNameCache := filepath.Join(os.TempDir(), "wede-rrcontrol-names")
-	if home, err := os.UserHomeDir(); err != nil {
-		log.Printf("tab session persistence: could not determine home directory: %v", err)
-	} else {
-		rrNameCache = filepath.Join(home, ".wede", "rrcontrol-names")
-		if err := wsMgr.SetTabSessionPath(filepath.Join(home, ".wede", "tab-sessions.json")); err != nil {
-			log.Printf("tab session persistence: %v", err)
-		}
+	rrNameCache := filepath.Join(dataDir, "rrcontrol-names")
+	rrRecordingsDefault := filepath.Join(dataDir, "recordings")
+	if err := wsMgr.SetTabSessionPath(filepath.Join(dataDir, "tab-sessions.json")); err != nil {
+		log.Printf("tab session persistence: %v", err)
 	}
 	if cfg.RRControl.NameCache != "" {
 		rrNameCache = cfg.RRControl.NameCache
 	}
+	rrRecordingsDir := cfg.RRControl.RecordingsDirectory
+	if rrRecordingsDir == "" && cfg.RRControl.Record != "" && cfg.RRControl.Record != "off" {
+		rrRecordingsDir = rrRecordingsDefault
+	}
+	if rrRecordingsDir != "" {
+		rrRecordingsDir = expandTilde(rrRecordingsDir)
+	}
 
-	authHandler := auth.NewWithSessionTTL(cfg.Password, cfg.SessionTimeout())
+	authHandler := auth.NewWithDataDirAndSessionTTL(cfg.Password, dataDir, cfg.SessionTimeout())
 	rrControl, err := rrcontrol.New(rrcontrol.Options{
-		ControlMode:   cfg.RRControl.Control,
-		Logging:       cfg.RRControl.Logging,
-		MaskPasswords: cfg.RRControl.MaskPasswords,
-		Compress:      cfg.RRControl.Compress,
-		NameCache:     rrNameCache,
-		AuthTokenKeys: []string{"wede_token"},
-		Authenticate:  authHandler.Middleware,
+		ControlMode:           cfg.RRControl.Control,
+		Record:                cfg.RRControl.Record,
+		ControlAllowRecording: cfg.RRControl.ControlAllowRecording,
+		Logging:               cfg.RRControl.Logging,
+		MaskPasswords:         cfg.RRControl.MaskPasswords,
+		ControlMaskPasswords:  cfg.RRControl.ControlMaskPasswords,
+		RecordMaskPasswords:   cfg.RRControl.RecordMaskPasswords,
+		Compress:              cfg.RRControl.Compress,
+		NameCache:             rrNameCache,
+		RecordingsDirectory:   rrRecordingsDir,
+		AuthTokenKeys:         []string{"wede_token"},
+		Authenticate:          authHandler.Middleware,
 		IsTeacher: func(r *http.Request) bool {
 			return auth.GetRole(r) == auth.RoleOwner || authHandler.IsTeacher(auth.GetUsername(r))
 		},
@@ -199,11 +212,30 @@ func main() {
 		if err := rrControl.SetControlMode(c.RRControl.Control); err != nil {
 			log.Printf("rrcontrol config reload: %v", err)
 		}
-		maskPasswords := false
-		if c.RRControl.MaskPasswords != nil {
-			maskPasswords = *c.RRControl.MaskPasswords
+		if err := rrControl.SetRecordMode(c.RRControl.Record); err != nil {
+			log.Printf("rrcontrol record config reload: %v", err)
 		}
-		rrControl.SetMaskPasswords(maskPasswords)
+		rrControl.SetControlAllowRecording(c.RRControl.ControlAllowRecording)
+		controlMask := false
+		if c.RRControl.ControlMaskPasswords != nil {
+			controlMask = *c.RRControl.ControlMaskPasswords
+		} else if c.RRControl.MaskPasswords != nil {
+			controlMask = *c.RRControl.MaskPasswords
+		}
+		recordMask := true
+		if c.RRControl.RecordMaskPasswords != nil {
+			recordMask = *c.RRControl.RecordMaskPasswords
+		}
+		rrControl.SetControlMaskPasswords(controlMask)
+		rrControl.SetRecordMaskPasswords(recordMask)
+		recordingsDir := c.RRControl.RecordingsDirectory
+		if recordingsDir == "" && c.RRControl.Record != "" && c.RRControl.Record != "off" {
+			recordingsDir = rrRecordingsDefault
+		}
+		if recordingsDir != "" {
+			recordingsDir = expandTilde(recordingsDir)
+		}
+		rrControl.SetRecordingsDirectory(recordingsDir)
 		compress := true
 		if c.RRControl.Compress != nil {
 			compress = *c.RRControl.Compress
@@ -247,7 +279,7 @@ func main() {
 
 	var tunnelMgr *tunnel.Manager
 	if cfg.TunnelEnabled {
-		tunnelMgr = tunnel.New("127.0.0.1:" + cfg.Port)
+		tunnelMgr = tunnel.NewWithDataDir("127.0.0.1:"+cfg.Port, dataDir)
 	}
 
 	mux := http.NewServeMux()
@@ -268,6 +300,7 @@ func main() {
 			"view_pdf":                         c.ViewPdf,
 			"workspace_allow_custom_directory": c.WorkspaceAllowCustomDirectory,
 			"rrcontrol":                        c.RRControl.Control,
+			"rrcontrol_record":                 c.RRControl.Record,
 		})
 	})
 	registerRRControlRoutes(mux, rrControl.Handler())
@@ -426,7 +459,7 @@ func main() {
 	// Close a single terminal PTY by client id. Demoted to a plain detach when
 	// other viewers are still attached, so closing the tab doesn't kill the shared shell.
 	protected.Handle("POST /api/workspaces/{id}/terminal/close", re(rs(func(ws *workspace.Workspace) http.HandlerFunc { return ws.Terminal().HandleClose })))
-	// Tasks (~/.wede/tasks.json + trusted project .wede/tasks.json) — run client-side
+	// Tasks (<data-dir>/tasks.json + trusted project .wede/tasks.json) — run client-side
 	// in a terminal, which is itself editor-gated.
 	protected.HandleFunc("GET /api/workspaces/{id}/tasks", rs(func(ws *workspace.Workspace) http.HandlerFunc { return tasks.Handler(ws.Root()) }))
 	// Workspace trust (owner-only) — gates running commands from a workspace's

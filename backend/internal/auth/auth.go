@@ -12,9 +12,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
 	"strings"
 	"sync"
 	"time"
+	"wede/backend/internal/appdata"
 
 	"wede/backend/internal/weakpass"
 )
@@ -146,13 +148,11 @@ func New(password string) *Handler {
 
 // NewWithSessionTTL creates a Handler using ttl for persisted and active sessions.
 func NewWithSessionTTL(password string, ttl time.Duration) *Handler {
-	home, _ := os.UserHomeDir()
-	dataDir := filepath.Join(home, ".wede")
-	return NewWithDataDirAndSessionTTL(password, dataDir, ttl)
+	return NewWithDataDirAndSessionTTL(password, appdata.Dir(), ttl)
 }
 
 // NewWithDataDir creates a Handler that stores sessions, tokens, and lockout state
-// in dir instead of the default ~/.wede. Useful when the storage location must be
+// in dir instead of the default <data-dir>. Useful when the storage location must be
 // explicitly controlled (e.g. tests, alternate deployment paths).
 func NewWithDataDir(password, dir string) *Handler {
 	return NewWithDataDirAndSessionTTL(password, dir, SessionTTL)
@@ -212,7 +212,7 @@ func (h *Handler) loadSessions() {
 // saveSessions writes the current session map to disk (must be called with mu held or
 // after acquiring it if the caller doesn't hold it). The map is keyed by token
 // hash, so no raw session token is ever persisted: an attacker who reads
-// ~/.wede/sessions.json cannot recover a usable token.
+// <data-dir>/sessions.json cannot recover a usable token.
 func (h *Handler) saveSessions() {
 	persisted := make(map[string]sessionEntry, len(h.sessions))
 	for key, session := range h.sessions {
@@ -355,7 +355,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	// Re-read lockout state so deleting ~/.wede/lockout.json unlocks a running
+	// Re-read lockout state so deleting <data-dir>/lockout.json unlocks a running
 	// server (the in-memory map otherwise survives the file removal).
 	h.loadLockout()
 	ip := clientKey(r)
@@ -755,7 +755,7 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 
 	key := hashToken(token)
 	h.mu.Lock()
-	// Re-read from disk so deleting ~/.wede/lockout.json (or a config change)
+	// Re-read from disk so deleting <data-dir>/lockout.json (or a config change)
 	// is reflected without restarting the server.
 	h.loadLockout()
 	valid := h.validSession(token)

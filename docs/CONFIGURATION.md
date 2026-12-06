@@ -48,6 +48,7 @@ and run `wede` from any subdirectory of it, and it will still be found.
 | `frame_ancestors` | `string` | `""` | — | Space-separated origins allowed to embed wede in an `<iframe>`. |
 | `view_image` | `string` | `"tab-viewer"` | — | Default image view: `tab-viewer` (embedded viewer) or `external` (link). Users can override it in Settings. |
 | `view_pdf` | `string` | `"tab-pdf-js"` | — | Default PDF view: `tab-pdf-js` (embedded pdf.js), `tab-choose` (show open-here / external buttons), or `external` (link). Users can override it in Settings. |
+| `dotwede` | `string` | `.` | `WEDE_DATA_DIR` | Directory under which wede keeps its owner-controlled `.wede` state directory. Default `./.wede`. `WEDE_DATA_DIR` overrides the exact state directory. |
 | `workspace_root` | `string` | `$HOME` | `WEDE_WORKSPACE_ROOT` | Base directory that confines which paths can be opened as a workspace. |
 | `serve_landing` | `bool` | `false` | — | Whether the marketing landing page and `/site/*` docs viewer are mounted at all. |
 | `tunnel_enabled` | `bool` | `false` | — | Mount the owner-only public tunnel (`/api/tunnel/*`) and its Settings panel. Disabled by default. |
@@ -156,13 +157,13 @@ restarting Wede detaches its clients and leaves the shell running.
 
 Wede derives bounded names from the workspace, collaboration context, directory,
 and terminal ID, with a hash to disambiguate similar names. Layout snapshots are
-stored atomically in `~/.wede/tab-sessions.json` and rewritten only when their
+stored atomically in `<data-dir>/tab-sessions.json` and rewritten only when their
 serialized content changes. After restart, reopen the same workspace/session to
 restore its saved layout and reconnect to its terminals; active workspace
 sessions themselves are not restored automatically.
 
 `persist_mode_dirty_secs` controls how long a changed tab-layout snapshot stays
-dirty before the latest state is written to `~/.wede/tab-sessions.json`. The
+dirty before the latest state is written to `<data-dir>/tab-sessions.json`. The
 timer starts with the first change in a dirty interval; later changes are
 included in that write without restarting the timer. The default is `300`
 seconds (five minutes), and the minimum accepted value is `20` seconds, which
