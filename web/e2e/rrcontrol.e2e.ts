@@ -300,6 +300,28 @@ test('a teacher can watch a signed-out page and see its form inputs', async ({ b
     await replay.getByPlaceholder('Enter password').evaluate((el) => (el as HTMLElement).focus())
     await expect(anonymousPage.getByPlaceholder('Enter password')).toBeFocused()
 
+    // Browser shortcuts must not act on the viewer while the replay surface has
+    // focus. Ctrl-U would otherwise open view-source instead of reaching the
+    // terminal as ^U.
+    await anonymousPage.evaluate(() => {
+      const w = window as Window & { __rrwCtrlU?: number }
+      w.__rrwCtrlU = 0
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'u' && e.ctrlKey) w.__rrwCtrlU = (w.__rrwCtrlU ?? 0) + 1
+      }, true)
+    })
+    const ctrlUPrevented = await replay.getByPlaceholder('Enter password').evaluate((el) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'u', code: 'KeyU', keyCode: 85, ctrlKey: true, bubbles: true, cancelable: true, composed: true,
+      })
+      el.dispatchEvent(event)
+      return event.defaultPrevented
+    })
+    expect(ctrlUPrevented).toBe(true)
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      (window as Window & { __rrwCtrlU?: number }).__rrwCtrlU ?? 0,
+    )).toBeGreaterThan(0)
+
     // Type one character at a time (like a person). rrweb masks password
     // values by default; between keystrokes the masked value is replayed into
     // the mirror and would be echoed back to the real page, corrupting the
