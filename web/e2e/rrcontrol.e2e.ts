@@ -98,6 +98,7 @@ function send(socket: WebSocketRoute, message: unknown): void {
 class RRRelay {
   private clients = new Map<string, RRClient>()
   private supports = new Set<RRSupport>()
+  readonly controls: RelayMessage[] = []
 
   route = (socket: WebSocketRoute): void => {
     const url = new URL(socket.url())
@@ -175,6 +176,7 @@ class RRRelay {
           pageUp: 0, pageDown: 0, viewerUp: 0, viewerDown: 0, compressed: false,
         })
       } else if (message.type === 'control' && support.target) {
+        this.controls.push(message)
         const client = this.clients.get(support.target)
         if (client) send(client.socket, { type: 'control', control: message.control })
       }
@@ -366,6 +368,38 @@ test('a teacher can watch a signed-out page and see its form inputs', async ({ b
     await expect.poll(() => anonymousPage.evaluate(() =>
       (window as Window & { __rrwSubmits?: number }).__rrwSubmits ?? 0,
     )).toBeGreaterThan(0)
+
+    // Replaying the target's own scroll must not be mistaken for the viewer
+    // scrolling: sending it back creates an echo that fights the target.
+    await anonymousPage.evaluate(() => {
+      const scroller = document.createElement('div')
+      scroller.id = 'rrw-scroll-test'
+      scroller.style.cssText = 'position:fixed;left:0;top:0;width:120px;height:120px;overflow:auto;z-index:9999'
+      const content = document.createElement('div')
+      content.style.height = '1200px'
+      scroller.appendChild(content)
+      document.body.appendChild(scroller)
+    })
+    const targetScroller = replay.locator('#rrw-scroll-test')
+    await expect(targetScroller).toBeVisible()
+    relay.controls.length = 0
+    await anonymousPage.evaluate(() => {
+      const scroller = document.getElementById('rrw-scroll-test')
+      if (scroller) scroller.scrollTop = 300
+    })
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      document.getElementById('rrw-scroll-test')?.scrollTop ?? 0,
+    )).toBe(300)
+    await anonymousPage.waitForTimeout(600)
+    expect(relay.controls.filter((message) =>
+      (message.control as { kind?: string } | undefined)?.kind === 'scroll',
+    )).toHaveLength(0)
+
+    // A deliberate scroll in the mirror still controls the real page.
+    await targetScroller.evaluate((el) => { el.scrollTop = 600 })
+    await expect.poll(() => anonymousPage.evaluate(() =>
+      document.getElementById('rrw-scroll-test')?.scrollTop ?? 0,
+    )).toBe(600)
 
     const holdOpenMs = Number.parseInt(process.env.E2E_HOLD_OPEN_MS ?? '', 10)
     if (Number.isFinite(holdOpenMs) && holdOpenMs > 0) {
