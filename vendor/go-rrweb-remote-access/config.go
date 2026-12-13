@@ -22,6 +22,26 @@ type Config struct {
 	//   always - the archive recorder starts when the page connects
 	//   manual - only startRecording() or a support watcher starts a recording
 	Record string `json:"record,omitempty" yaml:"record,omitempty"`
+	// ControlCanvasRecording controls canvas capture in the live/watch stream.
+	//   always  - capture canvases whenever the page is watched
+	//   never   - never capture canvases
+	//   opt-in  - start with canvases off; watchers may enable them
+	//   opt-out - start with canvases on; watchers may disable them
+	// Canvas sampling is independent of archive recording; opt-in/opt-out are
+	// the only modes that expose a watcher toggle.
+	ControlCanvasRecording string `json:"control_canvas_recording,omitempty" yaml:"control_canvas_recording,omitempty"`
+	// ControlCanvasTiling is the maximum tile size in CSS pixels for live/watch canvas
+	// capture. Nil uses 512. Zero disables tiling and sends whole canvases.
+	ControlCanvasTiling *int `json:"control_canvas_tiling,omitempty" yaml:"control_canvas_tiling,omitempty"`
+	// ControlCanvasQuality is the resolution divisor for live/watch canvas tiles:
+	// 1 is full resolution, 2 is half width/height, up to 8.
+	ControlCanvasQuality int `json:"control_canvas_quality,omitempty" yaml:"control_canvas_quality,omitempty"`
+	// ControlCanvasWebPQuality is the encoder quality for live/watch canvas tiles,
+	// between 0.1 and 1.0. Default 0.6.
+	ControlCanvasWebPQuality float64 `json:"control_canvas_webp_quality,omitempty" yaml:"control_canvas_webp_quality,omitempty"`
+	// ControlCanvasCheckSecs is how often a static canvas is rechecked for changes,
+	// in seconds. Default 2. Scrolling triggers an immediate check.
+	ControlCanvasCheckSecs int `json:"control_canvas_check_secs,omitempty" yaml:"control_canvas_check_secs,omitempty"`
 	// ControlAllowRecording lets a support watcher start and stop an archive
 	// recording for the page they are watching. It requires Record != off and
 	// is enforced on the server; the dashboard shows the buttons when enabled.
@@ -102,6 +122,34 @@ func normalizeRecordMode(mode string) (string, error) {
 	}
 }
 
+func normalizeCanvasRecording(mode string) (string, error) {
+	if mode == "" {
+		mode = "never"
+	}
+	switch mode {
+	case "always", "never", "opt-in", "opt-out":
+		return mode, nil
+	case "optin", "opt_in":
+		return "opt-in", nil
+	case "optout", "opt_out":
+		return "opt-out", nil
+	case "on", "yes", "true":
+		return "always", nil
+	case "off", "no", "false":
+		return "never", nil
+	default:
+		return "", fmt.Errorf("control_canvas_recording must be one of: always, never, opt-in, opt-out")
+	}
+}
+
+func canvasToggleAllowed(mode string) bool {
+	return mode == "opt-in" || mode == "opt-out"
+}
+
+func canvasDefaultActive(mode string) bool {
+	return mode == "always" || mode == "opt-out"
+}
+
 func maskValue(value *bool, fallback bool) bool {
 	if value != nil {
 		return *value
@@ -112,4 +160,42 @@ func maskValue(value *bool, fallback bool) bool {
 func normalizeMaskPasswords(value *bool) *bool {
 	enabled := maskValue(value, true)
 	return &enabled
+}
+
+func normalizeCanvasTiling(value *int) int {
+	if value == nil {
+		return 512
+	}
+	size := *value
+	if size <= 0 {
+		return 0
+	}
+	if size < 64 {
+		return 64
+	}
+	if size > 4096 {
+		return 4096
+	}
+	return size
+}
+
+func normalizeCanvasQuality(value int) int {
+	if value < 1 || value > 8 {
+		return 2
+	}
+	return value
+}
+
+func normalizeCanvasWebPQuality(value float64) float64 {
+	if value < 0.1 || value > 1 {
+		return 0.6
+	}
+	return value
+}
+
+func normalizeCanvasCheckSecs(value int) int {
+	if value < 1 || value > 30 {
+		return 2
+	}
+	return value
 }

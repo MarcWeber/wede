@@ -46,6 +46,21 @@ rrcontrol:
   # mask_passwords (deprecated) aliases live masking only; the archive stays masked.
   control_mask_passwords: false
   record_mask_passwords: true
+  # Capture PDF/canvas pixels in the live watch stream: always, never, opt-in,
+  # or opt-out. opt-in starts hidden with a viewer [Enable canvas] button;
+  # opt-out starts shared with a [Disable canvas] button. It does not affect
+  # archive recordings.
+  control_canvas_recording: opt-in
+  # Live canvas tiles are at most this many CSS pixels. 0 sends whole canvases.
+  control_canvas_tiling: 512
+  # Live canvas resolution divisor: 1 = full, 2 = half width/height, up to 8.
+  control_canvas_quality: 2
+  # Live canvas WebP quality (0.1-1.0). The viewer can adjust this per session.
+  # WebP only: AVIF has no browser-native canvas encoder and external encoders
+  # are roughly 2x slower, so AVIF is not implemented.
+  control_canvas_webp_quality: 0.6
+  # Recheck static canvases this often, in seconds. Scrolling checks immediately.
+  control_canvas_check_secs: 2
   # permessage-deflate on the rrweb WebSocket. Defaults to true.
   compress: true
   # Verbose rrweb/control diagnostics. Off by default.

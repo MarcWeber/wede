@@ -182,18 +182,23 @@ func main() {
 
 	authHandler := auth.NewWithDataDirAndSessionTTL(cfg.Password, dataDir, cfg.SessionTimeout())
 	rrControl, err := rrcontrol.New(rrcontrol.Options{
-		ControlMode:           cfg.RRControl.Control,
-		Record:                cfg.RRControl.Record,
-		ControlAllowRecording: cfg.RRControl.ControlAllowRecording,
-		Logging:               cfg.RRControl.Logging,
-		MaskPasswords:         cfg.RRControl.MaskPasswords,
-		ControlMaskPasswords:  cfg.RRControl.ControlMaskPasswords,
-		RecordMaskPasswords:   cfg.RRControl.RecordMaskPasswords,
-		Compress:              cfg.RRControl.Compress,
-		NameCache:             rrNameCache,
-		RecordingsDirectory:   rrRecordingsDir,
-		AuthTokenKeys:         []string{"wede_token"},
-		Authenticate:          authHandler.Middleware,
+		ControlMode:              cfg.RRControl.Control,
+		Record:                   cfg.RRControl.Record,
+		ControlCanvasRecording:   cfg.RRControl.ControlCanvasRecording,
+		ControlCanvasTiling:      cfg.RRControl.ControlCanvasTiling,
+		ControlCanvasQuality:     cfg.RRControl.ControlCanvasQuality,
+		ControlCanvasWebPQuality: cfg.RRControl.ControlCanvasWebPQuality,
+		ControlCanvasCheckSecs:   cfg.RRControl.ControlCanvasCheckSecs,
+		ControlAllowRecording:    cfg.RRControl.ControlAllowRecording,
+		Logging:                  cfg.RRControl.Logging,
+		MaskPasswords:            cfg.RRControl.MaskPasswords,
+		ControlMaskPasswords:     cfg.RRControl.ControlMaskPasswords,
+		RecordMaskPasswords:      cfg.RRControl.RecordMaskPasswords,
+		Compress:                 cfg.RRControl.Compress,
+		NameCache:                rrNameCache,
+		RecordingsDirectory:      rrRecordingsDir,
+		AuthTokenKeys:            []string{"wede_token"},
+		Authenticate:             authHandler.Middleware,
 		IsTeacher: func(r *http.Request) bool {
 			return auth.GetRole(r) == auth.RoleOwner || authHandler.IsTeacher(auth.GetUsername(r))
 		},
@@ -215,6 +220,10 @@ func main() {
 		if err := rrControl.SetRecordMode(c.RRControl.Record); err != nil {
 			log.Printf("rrcontrol record config reload: %v", err)
 		}
+		if err := rrControl.SetCanvasRecording(c.RRControl.ControlCanvasRecording); err != nil {
+			log.Printf("rrcontrol canvas config reload: %v", err)
+		}
+		rrControl.SetCanvasCapture(c.RRControl.ControlCanvasTiling, c.RRControl.ControlCanvasQuality, c.RRControl.ControlCanvasWebPQuality, c.RRControl.ControlCanvasCheckSecs)
 		rrControl.SetControlAllowRecording(c.RRControl.ControlAllowRecording)
 		controlMask := false
 		if c.RRControl.ControlMaskPasswords != nil {

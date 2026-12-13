@@ -152,7 +152,9 @@ const HAMBURGER: CellActions = {
   bl: 'send-ctrl-n', b: 'send-ctrl-z', br: 'send-ctrl-r',
 }
 const DELETE_KEYS: CellActions = {
-  T: 'send-key-backspace', l: 'send-ctrl-u', r: 'send-ctrl-k', tr: 'send-key-delete',
+  tl: 'send-ctrl-w', t: 'send-ctrl-d', tr: 'send-key-delete',
+  l: 'send-ctrl-u', T: 'send-key-backspace', r: 'send-ctrl-k',
+  bl: 'send-ctrl-s', b: 'send-key-esc', br: 'send-ctrl-q',
 }
 const ARROW_KEYS: CellActions = {
   tl: 'send-esc-b', t: 'send-key-up', tr: 'send-esc-f',
@@ -171,7 +173,7 @@ export const QUICK_ASSIGNMENTS: Record<string, QuickAssignment> = {
   'special-chars': { label: '~ chars', description: 'Tab ~ $ | / -', actions: SPECIAL_CHARS },
   fx: { label: 'Fx', description: 'function keys F1–F12', actions: expandFx(1) },
   'f10-f12': { label: 'F10-12', description: 'F10 F11 F12', actions: F10_12 },
-  'delete-keys': { label: '⌫ del', description: 'Backspace Ctrl-U Ctrl-K Del', actions: DELETE_KEYS },
+  'delete-keys': { label: '⌫ del', description: 'Backspace Esc C-U/K/W/D/S/Q Del', actions: DELETE_KEYS },
   'arrow-keys': { label: '↑↓←→', description: 'Arrow keys + word nav', actions: ARROW_KEYS },
   'swipe-single': { label: 'swipe 1', description: 'single-finger behavior', actions: { T: 'select-single-swipe-behavior' } },
   'swipe-double': { label: 'swipe 2', description: 'two-finger behavior', actions: { T: 'select-double-swipe-behavior' } },
@@ -270,12 +272,13 @@ export function saveGrid(grid: GridConfig): void {
   try { localStorage.setItem(GRID_KEY, JSON.stringify(grid)) } catch { /* ignore */ }
 }
 
-export type ActionGroup = 'special' | 'text' | 'fx' | 'ctrl' | 'esc' | 'chars'
+export type ActionGroup = 'special' | 'text' | 'keys' | 'fx' | 'ctrl' | 'esc' | 'chars'
 export interface ActionItem { id: string; label: string; hint?: string }
 
 export const ACTION_GROUPS: { id: ActionGroup; label: string; description: string }[] = [
   { id: 'special', label: 'special', description: 'settings, sliders, swipe behaviors' },
   { id: 'text', label: 'text', description: 'send any literal text, e.g. ZQ for vim' },
+  { id: 'keys', label: 'keys', description: 'Tab, Esc, Enter, Backspace, arrows, Home/End, PgUp/PgDn' },
   { id: 'fx', label: 'Fx', description: 'F1..F12' },
   { id: 'ctrl', label: 'ctrl-x', description: 'Ctrl combinations' },
   { id: 'esc', label: 'esc-x', description: 'Esc combinations' },
@@ -289,6 +292,7 @@ export function groupItems(group: ActionGroup): ActionItem[] {
     return Object.entries(SPECIAL_TERMINAL_ACTIONS).map(([id, s]) => ({ id, label: s.title, hint: s.description }))
   }
   if (group === 'text') return []
+  if (group === 'keys') return Object.keys(KEY_SEQ).map((k) => ({ id: `send-key-${k}`, label: KEY_LABELS[k] ?? k }))
   if (group === 'fx') return Array.from({ length: 12 }, (_, i) => ({ id: `send-f${i + 1}`, label: `F${i + 1}` }))
   if (group === 'ctrl') return 'abcdefghijklmnopqrstuvwxyz'.split('').map((c) => ({ id: `send-ctrl-${c}`, label: `C-${c}` }))
   if (group === 'esc') return 'abcdefghijklmnopqrstuvwxyz'.split('').map((c) => ({ id: `send-esc-${c}`, label: `Esc-${c}` }))

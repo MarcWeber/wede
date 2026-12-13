@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   defaultGrid, gridBounds, gridOrder, hasSettingsAction, setCellAction,
-  seqForAction, actionLabel, dirFromDelta, applyQuick, QUICK_ASSIGNMENTS,
+  seqForAction, actionLabel, dirFromDelta, applyQuick, QUICK_ASSIGNMENTS, groupItems,
 } from './terminalGrid'
 
 describe('terminalGrid', () => {
@@ -41,5 +41,22 @@ describe('terminalGrid', () => {
   it('presets replace the whole cell', () => {
     const g = applyQuick(defaultGrid(), 'A1', 'hamburger')
     expect(g.A1).toEqual(QUICK_ASSIGNMENTS.hamburger.actions)
+  })
+
+  it('backspace preset fills all free swipes with esc and the missing ctrl keys', () => {
+    const cell = defaultGrid().A3!
+    expect(cell).toMatchObject({
+      T: 'send-key-backspace', tr: 'send-key-delete',
+      tl: 'send-ctrl-w', t: 'send-ctrl-d',
+      l: 'send-ctrl-u', r: 'send-ctrl-k',
+      bl: 'send-ctrl-s', b: 'send-key-esc', br: 'send-ctrl-q',
+    })
+  })
+
+  it('keys group makes plain esc and named keys selectable', () => {
+    const ids = groupItems('keys').map((i) => i.id)
+    expect(ids).toContain('send-key-esc')
+    expect(ids).toContain('send-key-tab')
+    expect(ids).toContain('send-key-pgup')
   })
 })

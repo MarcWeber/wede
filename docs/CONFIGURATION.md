@@ -231,6 +231,21 @@ so the tab identity stays stable while the displayed user name is corrected.
 Setting `rrcontrol` through a `--configs rrcontrol:hot:...` layer applies the
 mode change without restarting the server.
 
+Live PDF/canvas capture is configured independently of archive recording:
+
+```yaml
+rrcontrol:
+  control_canvas_recording: opt-in   # always, never, opt-in, opt-out
+  control_canvas_tiling: 512         # max tile size in CSS px; 0 = whole canvas
+  control_canvas_quality: 2          # resolution divisor: 1 = full, 2 = half, up to 8
+  control_canvas_webp_quality: 0.6   # WebP quality, 0.1-1.0
+  control_canvas_check_secs: 2       # static-canvas recheck interval; scroll is immediate
+```
+
+Tiling sends only the visible tiles, so zoomed PDFs do not upload the whole
+page. The viewer can change the resolution divisor and WebP quality per session
+without restarting the recorder. Archive recordings do not use these settings.
+
 ## `workspaces`
 
 Named templates shown in the login workspace picker after authentication.

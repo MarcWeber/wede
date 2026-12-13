@@ -38,16 +38,20 @@ const (
 )
 
 type client struct {
-	info       ClientInfo
-	conn       *Conn
-	goneTimer  *time.Timer
-	watchers   int
-	inviteSent bool
-	events     int64
-	payload    int64
-	watchSeq   int64
-	env        json.RawMessage
-	recorder   *recorder
+	info              ClientInfo
+	conn              *Conn
+	goneTimer         *time.Timer
+	watchers          int
+	inviteSent        bool
+	events            int64
+	payload           int64
+	watchSeq          int64
+	canvasActive      bool
+	canvasPresent     bool
+	canvasDivisor     int
+	canvasWebPQuality float64
+	env               json.RawMessage
+	recorder          *recorder
 }
 
 type Conn struct {
@@ -102,18 +106,22 @@ func (c *Conn) send(v any) {
 }
 
 type inMsg struct {
-	Type     string          `json:"type"`
-	Who      string          `json:"who"`
-	Name     string          `json:"name"`
-	URL      string          `json:"url"`
-	Title    string          `json:"title"`
-	Target   string          `json:"target"`
-	Event    json.RawMessage `json:"event"`
-	Stream   string          `json:"stream"`
-	Control  json.RawMessage `json:"control"`
-	Result   json.RawMessage `json:"result"`
-	Accepted bool            `json:"accepted"`
-	Client   json.RawMessage `json:"client"`
+	Type        string          `json:"type"`
+	Who         string          `json:"who"`
+	Name        string          `json:"name"`
+	URL         string          `json:"url"`
+	Title       string          `json:"title"`
+	Target      string          `json:"target"`
+	Event       json.RawMessage `json:"event"`
+	Stream      string          `json:"stream"`
+	Control     json.RawMessage `json:"control"`
+	Result      json.RawMessage `json:"result"`
+	Accepted    bool            `json:"accepted"`
+	Active      bool            `json:"active"`
+	Present     bool            `json:"present"`
+	Divisor     int             `json:"divisor"`
+	WebPQuality float64         `json:"webpQuality"`
+	Client      json.RawMessage `json:"client"`
 }
 
 type Hub struct {
@@ -375,6 +383,8 @@ func (h *Hub) addClient(c *Conn, id, who string) bool {
 				Watching: false,
 				Watchers: 0,
 			},
+			canvasDivisor:     h.cfg.ControlCanvasQuality,
+			canvasWebPQuality: h.cfg.ControlCanvasWebPQuality,
 		}
 		h.clients[id] = cl
 	}
@@ -382,11 +392,23 @@ func (h *Hub) addClient(c *Conn, id, who string) bool {
 	cl.info.URL = ""
 	cl.info.Title = ""
 	canControl := h.cfg.Control != "no"
+	canvasActive := cl.canvasActive
+	canvasDivisor := cl.canvasDivisor
+	canvasWebPQuality := cl.canvasWebPQuality
 	h.mu.Unlock()
 
 	c.send(map[string]any{"type": "identity", "id": id})
 	if watchers > 0 {
-		c.send(map[string]any{"type": "watch-start", "id": id, "canControl": canControl})
+		c.send(map[string]any{
+			"type":              "watch-start",
+			"id":                id,
+			"canControl":        canControl,
+			"canvasActive":      canvasActive,
+			"canvasTiling":      h.canvasTiling(),
+			"canvasDivisor":     canvasDivisor,
+			"canvasWebpQuality": canvasWebPQuality,
+			"canvasCheckSecs":   h.cfg.ControlCanvasCheckSecs,
+		})
 	}
 	if needInvite {
 		c.send(map[string]any{"type": "watch-request"})
@@ -668,6 +690,8 @@ func (h *Hub) handleClient(c *Conn, m *inMsg) {
 		h.startClientRecorder(c, false)
 	case "record-stop":
 		h.stopClientRecorderByConn(c, "manual")
+	case "canvas-present":
+		h.setCanvasPresent(c, m.Present)
 	}
 }
 
@@ -725,7 +749,124 @@ func (h *Hub) handleSupport(c *Conn, m *inMsg) {
 		h.supportRecordStart(c)
 	case "record-stop":
 		h.supportRecordStop(c)
+	case "canvas":
+		h.supportCanvas(c, m.Active)
+	case "canvas-config":
+		h.supportCanvasConfig(c, m.Divisor, m.WebPQuality)
 	}
+}
+
+func (h *Hub) setCanvasPresent(c *Conn, present bool) {
+	changed := false
+	h.mu.Lock()
+	cl := h.clients[c.clientID]
+	if cl != nil && cl.conn == c && cl.canvasPresent != present {
+		cl.canvasPresent = present
+		changed = true
+	}
+	h.mu.Unlock()
+	if changed {
+		h.sendCanvasState(c.clientID)
+	}
+}
+
+func (h *Hub) supportCanvas(c *Conn, active bool) {
+	h.mu.Lock()
+	target := c.target
+	cl := h.clients[target]
+	if target == "" || cl == nil || cl.conn == nil {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "canvas-denied", "reason": "page is gone"})
+		return
+	}
+	mode := h.cfg.ControlCanvasRecording
+	if !canvasToggleAllowed(mode) {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "canvas-denied", "reason": "canvas recording is fixed by server policy"})
+		return
+	}
+	if cl.canvasActive == active {
+		h.mu.Unlock()
+		h.sendCanvasState(target)
+		return
+	}
+	cl.canvasActive = active
+	targetConn := cl.conn
+	h.mu.Unlock()
+
+	targetConn.send(map[string]any{"type": "canvas", "active": active})
+	h.sendCanvasState(target)
+}
+
+func (h *Hub) sendCanvasState(target string) {
+	h.mu.Lock()
+	cl := h.clients[target]
+	if cl == nil {
+		h.mu.Unlock()
+		return
+	}
+	mode := h.cfg.ControlCanvasRecording
+	payload := map[string]any{
+		"type":        "canvas-state",
+		"target":      target,
+		"mode":        mode,
+		"active":      cl.canvasActive,
+		"present":     cl.canvasPresent,
+		"toggle":      canvasToggleAllowed(mode),
+		"tiling":      h.canvasTiling(),
+		"divisor":     cl.canvasDivisor,
+		"webpQuality": cl.canvasWebPQuality,
+		"checkSecs":   h.cfg.ControlCanvasCheckSecs,
+	}
+	watchers := make([]*Conn, 0)
+	for s := range h.supports {
+		if s.target == target {
+			watchers = append(watchers, s)
+		}
+	}
+	h.mu.Unlock()
+	for _, s := range watchers {
+		s.send(payload)
+	}
+}
+
+func (h *Hub) canvasTiling() int {
+	if h.cfg.ControlCanvasTiling == nil {
+		return 512
+	}
+	return *h.cfg.ControlCanvasTiling
+}
+
+func (h *Hub) supportCanvasConfig(c *Conn, divisor int, webpQuality float64) {
+	h.mu.Lock()
+	target := c.target
+	cl := h.clients[target]
+	if target == "" || cl == nil || cl.conn == nil {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "canvas-denied", "reason": "page is gone"})
+		return
+	}
+	if divisor < 1 || divisor > 8 || webpQuality < 0.1 || webpQuality > 1 {
+		h.mu.Unlock()
+		c.send(map[string]any{"type": "canvas-denied", "reason": "invalid canvas quality"})
+		return
+	}
+	if cl.canvasDivisor == divisor && cl.canvasWebPQuality == webpQuality {
+		h.mu.Unlock()
+		h.sendCanvasState(target)
+		return
+	}
+	cl.canvasDivisor = divisor
+	cl.canvasWebPQuality = webpQuality
+	targetConn := cl.conn
+	h.mu.Unlock()
+
+	targetConn.send(map[string]any{
+		"type":        "canvas-config",
+		"divisor":     divisor,
+		"webpQuality": webpQuality,
+	})
+	h.sendCanvasState(target)
 }
 
 func (h *Hub) supportRecordStart(c *Conn) {
@@ -936,6 +1077,20 @@ func (h *Hub) attach(c *Conn, target string) {
 		recordFile = cl.recorder.fileName()
 	}
 	recordAllowed := h.cfg.ControlAllowRecording && h.cfg.Record != "off"
+	canvasMode := h.cfg.ControlCanvasRecording
+	if first {
+		cl.canvasActive = canvasDefaultActive(canvasMode)
+		cl.canvasPresent = false
+		cl.canvasDivisor = h.cfg.ControlCanvasQuality
+		cl.canvasWebPQuality = h.cfg.ControlCanvasWebPQuality
+	}
+	canvasActive := cl.canvasActive
+	canvasPresent := cl.canvasPresent
+	canvasDivisor := cl.canvasDivisor
+	canvasWebPQuality := cl.canvasWebPQuality
+	canvasToggle := canvasToggleAllowed(canvasMode)
+	canvasTiling := h.canvasTiling()
+	canvasCheckSecs := h.cfg.ControlCanvasCheckSecs
 	needSnapshot := !first && conn != nil
 	var startSeq int64
 	if first {
@@ -946,24 +1101,42 @@ func (h *Hub) attach(c *Conn, target string) {
 
 	if first && conn != nil {
 		if h.cfg.Logging {
-			log.Printf("watch-start: client=%s seq=%d", target, startSeq)
+			log.Printf("watch-start: client=%s seq=%d canvas=%t", target, startSeq, canvasActive)
 		}
-		conn.send(map[string]any{"type": "watch-start", "id": target, "canControl": canControl, "seq": startSeq})
+		conn.send(map[string]any{
+			"type":              "watch-start",
+			"id":                target,
+			"canControl":        canControl,
+			"seq":               startSeq,
+			"canvasActive":      canvasActive,
+			"canvasTiling":      canvasTiling,
+			"canvasDivisor":     canvasDivisor,
+			"canvasWebpQuality": canvasWebPQuality,
+			"canvasCheckSecs":   canvasCheckSecs,
+		})
 	}
 	if needSnapshot {
 		conn.send(map[string]any{"type": "full-snapshot"})
 	}
 	c.send(map[string]any{
-		"type":          "watch-started",
-		"target":        target,
-		"canControl":    canControl,
-		"recording":     recording,
-		"recordFile":    recordFile,
-		"recordAllowed": recordAllowed,
-		"name":          info.Name,
-		"who":           info.Who,
-		"url":           info.URL,
-		"title":         info.Title,
+		"type":              "watch-started",
+		"target":            target,
+		"canControl":        canControl,
+		"recording":         recording,
+		"recordFile":        recordFile,
+		"recordAllowed":     recordAllowed,
+		"canvasMode":        canvasMode,
+		"canvasActive":      canvasActive,
+		"canvasPresent":     canvasPresent,
+		"canvasToggle":      canvasToggle,
+		"canvasTiling":      canvasTiling,
+		"canvasDivisor":     canvasDivisor,
+		"canvasWebpQuality": canvasWebPQuality,
+		"canvasCheckSecs":   canvasCheckSecs,
+		"name":              info.Name,
+		"who":               info.Who,
+		"url":               info.URL,
+		"title":             info.Title,
 	})
 	h.broadcastList()
 }
@@ -1013,6 +1186,8 @@ func (h *Hub) unwatch(c *Conn) {
 			cl.watchSeq++
 			stopSeq = cl.watchSeq
 			stopConn = cl.conn
+			cl.canvasActive = canvasDefaultActive(h.cfg.ControlCanvasRecording)
+			cl.canvasPresent = false
 			var pageUp int64
 			if cl.conn != nil {
 				pageUp = cl.conn.wireIn()

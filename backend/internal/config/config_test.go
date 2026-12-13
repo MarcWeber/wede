@@ -170,6 +170,8 @@ func TestParseRRControlMapping(t *testing.T) {
 	cfg, err := parse([]byte(`{"password":"x","rrcontrol":{
 		"control":"ask","record":"manual","control_allow_recording":true,"mask_passwords":false,
 		"control_mask_passwords":false,"record_mask_passwords":true,
+		"control_canvas_recording":"opt-out","control_canvas_tiling":1024,"control_canvas_quality":4,
+		"control_canvas_webp_quality":0.75,"control_canvas_check_secs":4,
 		"compress":false,"logging":true,"name_cache":"/tmp/names",
 		"recordings_directory":"/tmp/recordings"}}`))
 	if err != nil {
@@ -189,6 +191,21 @@ func TestParseRRControlMapping(t *testing.T) {
 	}
 	if cfg.RRControl.Record != "manual" {
 		t.Errorf("record = %q, want manual", cfg.RRControl.Record)
+	}
+	if cfg.RRControl.ControlCanvasRecording != "opt-out" {
+		t.Errorf("control_canvas_recording = %q, want opt-out", cfg.RRControl.ControlCanvasRecording)
+	}
+	if cfg.RRControl.ControlCanvasTiling == nil || *cfg.RRControl.ControlCanvasTiling != 1024 {
+		t.Errorf("control_canvas_tiling = %v, want 1024", cfg.RRControl.ControlCanvasTiling)
+	}
+	if cfg.RRControl.ControlCanvasQuality != 4 {
+		t.Errorf("control_canvas_quality = %d, want 4", cfg.RRControl.ControlCanvasQuality)
+	}
+	if cfg.RRControl.ControlCanvasWebPQuality != 0.75 {
+		t.Errorf("control_canvas_webp_quality = %v, want 0.75", cfg.RRControl.ControlCanvasWebPQuality)
+	}
+	if cfg.RRControl.ControlCanvasCheckSecs != 4 {
+		t.Errorf("control_canvas_check_secs = %d, want 4", cfg.RRControl.ControlCanvasCheckSecs)
 	}
 	if !cfg.RRControl.ControlAllowRecording {
 		t.Error("control_allow_recording = false, want true")
@@ -228,6 +245,56 @@ func TestParseRRControlRecordModes(t *testing.T) {
 	}
 	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"record":"maybe"}}`)); err == nil {
 		t.Fatal("expected invalid record mode to be rejected")
+	}
+}
+
+func TestParseRRControlCanvasModes(t *testing.T) {
+	for input, want := range map[string]string{
+		"":        "never",
+		"always":  "always",
+		"never":   "never",
+		"opt-in":  "opt-in",
+		"opt_in":  "opt-in",
+		"opt-out": "opt-out",
+		"opt_out": "opt-out",
+		"yes":     "always",
+		"no":      "never",
+	} {
+		cfg, err := parse([]byte(`{"password":"x","rrcontrol":{"control_canvas_recording":"` + input + `"}}`))
+		if err != nil {
+			t.Fatalf("parse control_canvas_recording %q: %v", input, err)
+		}
+		if cfg.RRControl.ControlCanvasRecording != want {
+			t.Errorf("control_canvas_recording %q = %q, want %q", input, cfg.RRControl.ControlCanvasRecording, want)
+		}
+	}
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"control_canvas_recording":"sometimes"}}`)); err == nil {
+		t.Fatal("expected invalid control_canvas_recording mode to be rejected")
+	}
+}
+
+func TestParseRRControlCanvasCaptureDefaults(t *testing.T) {
+	cfg, err := parse([]byte(`{"password":"x","rrcontrol":{}}`))
+	if err != nil {
+		t.Fatalf("parse rrcontrol defaults: %v", err)
+	}
+	if cfg.RRControl.ControlCanvasTiling == nil || *cfg.RRControl.ControlCanvasTiling != 512 {
+		t.Errorf("control_canvas_tiling = %v, want 512", cfg.RRControl.ControlCanvasTiling)
+	}
+	if cfg.RRControl.ControlCanvasQuality != 2 || cfg.RRControl.ControlCanvasWebPQuality != 0.6 || cfg.RRControl.ControlCanvasCheckSecs != 2 {
+		t.Errorf("canvas capture defaults = quality %d webp %v check %d", cfg.RRControl.ControlCanvasQuality, cfg.RRControl.ControlCanvasWebPQuality, cfg.RRControl.ControlCanvasCheckSecs)
+	}
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"control_canvas_tiling":32}}`)); err == nil {
+		t.Fatal("expected too-small control_canvas_tiling to be rejected")
+	}
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"control_canvas_quality":9}}`)); err == nil {
+		t.Fatal("expected out-of-range control_canvas_quality to be rejected")
+	}
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"control_canvas_webp_quality":1.5}}`)); err == nil {
+		t.Fatal("expected out-of-range control_canvas_webp_quality to be rejected")
+	}
+	if _, err := parse([]byte(`{"password":"x","rrcontrol":{"control_canvas_check_secs":0.5}}`)); err == nil {
+		t.Fatal("expected too-small control_canvas_check_secs to be rejected")
 	}
 }
 

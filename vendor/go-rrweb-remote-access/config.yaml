@@ -20,6 +20,29 @@ control: "yes"
 # otherwise masked and echoed back as "***").
 mask_passwords: false
 
+# PDF/canvas pixels in the live watch stream:
+#   always  - capture whenever the page is watched
+#   never   - never capture
+#   opt-in  - hidden until the viewer presses [Enable canvas]
+#   opt-out - shared by default; the viewer may disable it
+control_canvas_recording: "opt-in"
+
+# Live/watch canvas tiling. Tiles are at most this many CSS pixels wide/tall;
+# set 0 to send whole canvases instead. Archive recording does not use this.
+control_canvas_tiling: 512
+
+# Live/watch canvas resolution divisor: 1 = full, 2 = half width/height, ...
+control_canvas_quality: 2
+
+# WebP encoder quality for live/watch canvas tiles (0.1-1.0).
+# WebP only; AVIF has no browser-native canvas encoder and external encoders
+# are roughly 2x slower, so AVIF is not implemented.
+control_canvas_webp_quality: 0.6
+
+# Recheck static canvases for changes this often, in seconds. Scrolling and
+# drawing trigger an immediate check.
+control_canvas_check_secs: 2
+
 # Enable permessage-deflate on the WebSocket stream. This can cut rrweb
 # traffic significantly, at some CPU/memory cost. Safari does not support it
 # and will silently fall back to uncompressed.

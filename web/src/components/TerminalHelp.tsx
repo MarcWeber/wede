@@ -68,12 +68,12 @@ export default function TerminalHelp() {
 
       <Section title="Default grid">
         <div>Settings (<K>=</K>) is the tap action on the default menu cell. Its swipes send <K>C-P</K>, <K>fg</K>, <K>C-L</K>, <K>C-C</K>, <K>Tab</K>, <K>C-N</K>, <K>C-Z</K> and <K>C-R</K>.</div>
-        <div>The defaults also include single/two-finger swipe selectors, <K>F1</K>–<K>F12</K>, special characters, delete keys and arrow keys.</div>
+        <div>The defaults also include single/two-finger swipe selectors, <K>F1</K>–<K>F12</K>, special characters, delete keys and arrow keys. The delete cell also sends <K>Esc</K> on swipe-down and <K>C-W/C-D/C-S/C-Q</K>.</div>
         <div>Quick assignments: menu, special chars, Fx, F10-F12, delete keys, arrow keys, and single/two-finger swipe behavior.</div>
       </Section>
 
       <Section title="Assigning actions">
-        <div>Open <K>configure behavior</K>, choose a cell, then a direction, then an action group: special actions, typed text, Fx, Ctrl combinations, Esc combinations or special characters.</div>
+        <div>Open <K>configure behavior</K>, choose a cell, then a direction, then an action group: special actions, typed text, named keys (Tab, Esc, Enter, arrows, Home/End, PgUp/PgDn), Fx, Ctrl combinations, Esc combinations or special characters.</div>
         <div>A settings action must remain on the grid. The app rejects a change (including JSON) that would remove the last settings action.</div>
         <div>Long-pressing a cell opens its radial menu. To assign actions, use <K>configure behavior</K>, choose a cell and a direction, then pick an action.</div>
       </Section>

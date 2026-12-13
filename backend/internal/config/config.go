@@ -80,6 +80,19 @@ type RRControlConfig struct {
 	Control string `json:"control,omitempty"`
 	// Record is an independent recording state: off, always, or manual.
 	Record string `json:"record,omitempty"`
+	// ControlCanvasRecording controls PDF/canvas capture in the live stream. always
+	// and never are fixed; opt-in starts hidden with a viewer toggle, opt-out
+	// starts shared with a viewer toggle. It does not affect archive recording.
+	ControlCanvasRecording string `json:"control_canvas_recording,omitempty"`
+	// ControlCanvasTiling is the live canvas tile size in CSS pixels. Nil uses 512;
+	// 0 sends whole canvases. Archive recording is unaffected.
+	ControlCanvasTiling *int `json:"control_canvas_tiling,omitempty"`
+	// ControlCanvasQuality is the live canvas resolution divisor (1..8).
+	ControlCanvasQuality int `json:"control_canvas_quality,omitempty"`
+	// ControlCanvasWebPQuality is the live canvas WebP quality (0.1..1.0).
+	ControlCanvasWebPQuality float64 `json:"control_canvas_webp_quality,omitempty"`
+	// ControlCanvasCheckSecs is how often static canvases are rechecked (1..30).
+	ControlCanvasCheckSecs int `json:"control_canvas_check_secs,omitempty"`
 	// ControlAllowRecording lets a support watcher start/stop recording from
 	// the dashboard. Requires record != off.
 	ControlAllowRecording bool `json:"control_allow_recording,omitempty"`
@@ -962,6 +975,42 @@ func normalizeRRControl(cfg *Config) error {
 		cfg.RRControl.Record = "off"
 	default:
 		return fmt.Errorf("rrcontrol.record must be one of: off, always, manual")
+	}
+	switch cfg.RRControl.ControlCanvasRecording {
+	case "":
+		cfg.RRControl.ControlCanvasRecording = "never"
+	case "always", "never", "opt-in", "opt-out":
+	case "optin", "opt_in":
+		cfg.RRControl.ControlCanvasRecording = "opt-in"
+	case "optout", "opt_out":
+		cfg.RRControl.ControlCanvasRecording = "opt-out"
+	case "on", "yes", "true":
+		cfg.RRControl.ControlCanvasRecording = "always"
+	case "off", "no", "false":
+		cfg.RRControl.ControlCanvasRecording = "never"
+	default:
+		return fmt.Errorf("rrcontrol.control_canvas_recording must be one of: always, never, opt-in, opt-out")
+	}
+	if cfg.RRControl.ControlCanvasTiling == nil {
+		size := 512
+		cfg.RRControl.ControlCanvasTiling = &size
+	} else if size := *cfg.RRControl.ControlCanvasTiling; size < 0 || size > 4096 || (size > 0 && size < 64) {
+		return fmt.Errorf("rrcontrol.control_canvas_tiling must be 0 or between 64 and 4096")
+	}
+	if cfg.RRControl.ControlCanvasQuality == 0 {
+		cfg.RRControl.ControlCanvasQuality = 2
+	} else if cfg.RRControl.ControlCanvasQuality < 1 || cfg.RRControl.ControlCanvasQuality > 8 {
+		return fmt.Errorf("rrcontrol.control_canvas_quality must be between 1 and 8")
+	}
+	if cfg.RRControl.ControlCanvasWebPQuality == 0 {
+		cfg.RRControl.ControlCanvasWebPQuality = 0.6
+	} else if cfg.RRControl.ControlCanvasWebPQuality < 0.1 || cfg.RRControl.ControlCanvasWebPQuality > 1 {
+		return fmt.Errorf("rrcontrol.control_canvas_webp_quality must be between 0.1 and 1.0")
+	}
+	if cfg.RRControl.ControlCanvasCheckSecs == 0 {
+		cfg.RRControl.ControlCanvasCheckSecs = 2
+	} else if cfg.RRControl.ControlCanvasCheckSecs < 1 || cfg.RRControl.ControlCanvasCheckSecs > 30 {
+		return fmt.Errorf("rrcontrol.control_canvas_check_secs must be between 1 and 30")
 	}
 	return nil
 }

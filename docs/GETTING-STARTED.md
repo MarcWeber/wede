@@ -144,7 +144,7 @@ is stored per browser in `localStorage["wede_terminal_grid"]`.
 - Tap the `⚙` cell to open settings: follow cursor, follow margin (0–50%, default
   20% of the terminal height), dock top/bottom, font size, min columns/rows,
   one-/two-finger swipe behavior, special keys, configure behavior, JSON
-  config, reset, and help. The `←→` preset sends arrows/word/line movements; the `⌫` preset sends Backspace, Del, Ctrl-U, and Ctrl-K.
+  config, reset, and help. The `←→` preset sends arrows/word/line movements; the `⌫` preset sends Backspace, Del, Esc, Ctrl-U/K/W/D/S/Q.
 - Configure behavior shows the full 15-location grid (`A5..A1`, `B5..B1`,
   `C5..C1`). Empty locations are dimmed. Select a location, then **clear all**,
   the 3×4 direction grid, and finally the fast assignments. At least one cell

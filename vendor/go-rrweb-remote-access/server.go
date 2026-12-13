@@ -35,6 +35,14 @@ func New(config Config, hooks Hooks) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	canvasRecording, err := normalizeCanvasRecording(config.ControlCanvasRecording)
+	if err != nil {
+		return nil, err
+	}
+	canvasTiling := normalizeCanvasTiling(config.ControlCanvasTiling)
+	canvasQuality := normalizeCanvasQuality(config.ControlCanvasQuality)
+	canvasWebPQuality := normalizeCanvasWebPQuality(config.ControlCanvasWebPQuality)
+	canvasCheckSecs := normalizeCanvasCheckSecs(config.ControlCanvasCheckSecs)
 	if control != "off" && (hooks.Authenticate == nil || hooks.IsTeacher == nil) {
 		return nil, errSupportAuthRequired
 	}
@@ -52,17 +60,22 @@ func New(config Config, hooks Hooks) (*Server, error) {
 	}
 	recordMask := config.RecordMaskPasswords
 	cfg := &Config{
-		Control:               control,
-		Record:                record,
-		ControlAllowRecording: config.ControlAllowRecording,
-		MaskPasswords:         normalizeMaskPasswords(config.MaskPasswords),
-		ControlMaskPasswords:  normalizeMaskPasswords(controlMask),
-		RecordMaskPasswords:   normalizeMaskPasswords(recordMask),
-		Compress:              compress,
-		Logging:               config.Logging,
-		NameCache:             config.NameCache,
-		RecordingsDirectory:   config.RecordingsDirectory,
-		AuthTokenKeys:         append([]string(nil), config.AuthTokenKeys...),
+		Control:                  control,
+		Record:                   record,
+		ControlCanvasRecording:   canvasRecording,
+		ControlCanvasTiling:      &canvasTiling,
+		ControlCanvasQuality:     canvasQuality,
+		ControlCanvasWebPQuality: canvasWebPQuality,
+		ControlCanvasCheckSecs:   canvasCheckSecs,
+		ControlAllowRecording:    config.ControlAllowRecording,
+		MaskPasswords:            normalizeMaskPasswords(config.MaskPasswords),
+		ControlMaskPasswords:     normalizeMaskPasswords(controlMask),
+		RecordMaskPasswords:      normalizeMaskPasswords(recordMask),
+		Compress:                 compress,
+		Logging:                  config.Logging,
+		NameCache:                config.NameCache,
+		RecordingsDirectory:      config.RecordingsDirectory,
+		AuthTokenKeys:            append([]string(nil), config.AuthTokenKeys...),
 	}
 	return &Server{
 		cfg:          cfg,
@@ -120,6 +133,60 @@ func (s *Server) SetRecordMode(mode string) error {
 	s.cfg.Record = record
 	s.hub.mu.Unlock()
 	return nil
+}
+
+// SetCanvasRecording changes the live canvas policy, suitable for a config hot
+// reload. Existing watchers receive the new mode and effective state.
+func (s *Server) SetCanvasRecording(mode string) error {
+	canvasRecording, err := normalizeCanvasRecording(mode)
+	if err != nil {
+		return err
+	}
+	type update struct {
+		id     string
+		conn   *Conn
+		active bool
+		notify bool
+	}
+	s.hub.mu.Lock()
+	s.cfg.ControlCanvasRecording = canvasRecording
+	updates := make([]update, 0, len(s.hub.clients))
+	for id, cl := range s.hub.clients {
+		if cl.watchers == 0 {
+			continue
+		}
+		active := cl.canvasActive
+		if !canvasToggleAllowed(canvasRecording) {
+			active = canvasDefaultActive(canvasRecording)
+		}
+		changed := active != cl.canvasActive
+		cl.canvasActive = active
+		updates = append(updates, update{id: id, conn: cl.conn, active: active, notify: changed})
+	}
+	s.hub.mu.Unlock()
+	for _, u := range updates {
+		if u.notify && u.conn != nil {
+			u.conn.send(map[string]any{"type": "canvas", "active": u.active})
+		}
+		s.hub.sendCanvasState(u.id)
+	}
+	return nil
+}
+
+// SetCanvasCapture changes tiled live canvas defaults for future watch
+// sessions. Existing recorders keep their current tile geometry; watchers can
+// still change resolution and WebP quality live.
+func (s *Server) SetCanvasCapture(tiling *int, quality int, webpQuality float64, checkSecs int) {
+	size := normalizeCanvasTiling(tiling)
+	divisor := normalizeCanvasQuality(quality)
+	webp := normalizeCanvasWebPQuality(webpQuality)
+	check := normalizeCanvasCheckSecs(checkSecs)
+	s.hub.mu.Lock()
+	s.cfg.ControlCanvasTiling = &size
+	s.cfg.ControlCanvasQuality = divisor
+	s.cfg.ControlCanvasWebPQuality = webp
+	s.cfg.ControlCanvasCheckSecs = check
+	s.hub.mu.Unlock()
 }
 
 // SetControlMaskPasswords toggles password masking for new live streams.
@@ -196,7 +263,7 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	fileServer := http.FileServer(http.FS(dist))
+	fileServer := noCache(http.FileServer(http.FS(dist)))
 	mux.Handle("/embed/", fileServer)
 	mux.Handle("/rc/", fileServer)
 	mux.Handle("/chunks/", fileServer)
@@ -227,6 +294,18 @@ func (s *Server) Handler() http.Handler {
 	}))
 }
 
+// noCache keeps dashboard HTML and unversioned dashboard assets fresh after a
+// rebuild. The UI files are not content-hashed, so a stale browser cache would
+// otherwise keep showing an older toolbar/script until a hard reload.
+func noCache(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -254,6 +333,9 @@ func (s *Server) page(name string) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
 		_, _ = w.Write(data)
 	}
 }
@@ -288,7 +370,7 @@ func (s *Server) serveLoader(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	logging, controlMask, recordMask, _, _, _ := s.clientConfig()
+	logging, controlMask, recordMask, _, _, _, _ := s.clientConfig()
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = fmt.Fprintf(w, loaderJS, logging, boolFlag(controlMask), boolFlag(recordMask))
@@ -299,7 +381,7 @@ func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	logging, controlMask, recordMask, recordMode, allowControlRecording, authTokenKeys := s.clientConfig()
+	logging, controlMask, recordMask, recordMode, allowControlRecording, canvasRecording, authTokenKeys := s.clientConfig()
 	keysJSON, err := json.Marshal(authTokenKeys)
 	if err != nil {
 		keysJSON = []byte("[]")
@@ -308,7 +390,7 @@ func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = fmt.Fprintf(
 		w,
-		"window.__rrwRemoteLogging = %t;\nwindow.__rrwRemoteConfig = { logging: %t, controlMaskPasswords: %t, recordMaskPasswords: %t, maskPasswords: %t, record: %q, controlAllowRecording: %t, authTokenKeys: %s };\n",
+		"window.__rrwRemoteLogging = %t;\nwindow.__rrwRemoteConfig = { logging: %t, controlMaskPasswords: %t, recordMaskPasswords: %t, maskPasswords: %t, record: %q, controlAllowRecording: %t, canvasRecording: %q, authTokenKeys: %s };\n",
 		logging,
 		logging,
 		controlMask,
@@ -316,11 +398,12 @@ func (s *Server) serveClientConfig(w http.ResponseWriter, r *http.Request) {
 		controlMask,
 		recordMode,
 		allowControlRecording,
+		canvasRecording,
 		keysJSON,
 	)
 }
 
-func (s *Server) clientConfig() (logging, controlMask, recordMask bool, recordMode string, allowControlRecording bool, authTokenKeys []string) {
+func (s *Server) clientConfig() (logging, controlMask, recordMask bool, recordMode string, allowControlRecording bool, canvasRecording string, authTokenKeys []string) {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	logging = s.cfg.Logging
@@ -328,8 +411,9 @@ func (s *Server) clientConfig() (logging, controlMask, recordMask bool, recordMo
 	recordMask = s.cfg.RecordMaskPasswords == nil || *s.cfg.RecordMaskPasswords
 	recordMode = s.cfg.Record
 	allowControlRecording = s.cfg.ControlAllowRecording
+	canvasRecording = s.cfg.ControlCanvasRecording
 	authTokenKeys = append(authTokenKeys, s.cfg.AuthTokenKeys...)
-	return logging, controlMask, recordMask, recordMode, allowControlRecording, authTokenKeys
+	return logging, controlMask, recordMask, recordMode, allowControlRecording, canvasRecording, authTokenKeys
 }
 
 func boolFlag(value bool) string {

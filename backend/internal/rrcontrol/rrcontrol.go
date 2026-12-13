@@ -14,6 +14,17 @@ type Options struct {
 	ControlMode string
 	// Record is off, always, or manual.
 	Record string
+	// ControlCanvasRecording is always, never, opt-in, or opt-out. Opt-in/opt-out
+	// expose a viewer toggle for PDFs and other canvas content.
+	ControlCanvasRecording string
+	// ControlCanvasTiling is the live canvas tile size in CSS pixels (0 = whole canvas).
+	ControlCanvasTiling *int
+	// ControlCanvasQuality is the live canvas resolution divisor (1..8).
+	ControlCanvasQuality int
+	// ControlCanvasWebPQuality is the live canvas WebP quality (0.1..1.0).
+	ControlCanvasWebPQuality float64
+	// ControlCanvasCheckSecs is how often static canvases are rechecked (1..30).
+	ControlCanvasCheckSecs int
 	// ControlAllowRecording lets a support watcher start/stop recording.
 	ControlAllowRecording bool
 	// Logging enables verbose rrweb/control diagnostics.
@@ -58,17 +69,22 @@ func New(options Options) (*rrwebremoteaccess.Server, error) {
 	}
 	return rrwebremoteaccess.New(
 		rrwebremoteaccess.Config{
-			Control:               options.ControlMode,
-			Record:                options.Record,
-			ControlAllowRecording: options.ControlAllowRecording,
-			MaskPasswords:         options.MaskPasswords,
-			ControlMaskPasswords:  &controlMask,
-			RecordMaskPasswords:   &recordMask,
-			Compress:              options.Compress,
-			Logging:               options.Logging,
-			NameCache:             options.NameCache,
-			RecordingsDirectory:   options.RecordingsDirectory,
-			AuthTokenKeys:         options.AuthTokenKeys,
+			Control:                  options.ControlMode,
+			Record:                   options.Record,
+			ControlCanvasRecording:   options.ControlCanvasRecording,
+			ControlCanvasTiling:      options.ControlCanvasTiling,
+			ControlCanvasQuality:     options.ControlCanvasQuality,
+			ControlCanvasWebPQuality: options.ControlCanvasWebPQuality,
+			ControlCanvasCheckSecs:   options.ControlCanvasCheckSecs,
+			ControlAllowRecording:    options.ControlAllowRecording,
+			MaskPasswords:            options.MaskPasswords,
+			ControlMaskPasswords:     &controlMask,
+			RecordMaskPasswords:      &recordMask,
+			Compress:                 options.Compress,
+			Logging:                  options.Logging,
+			NameCache:                options.NameCache,
+			RecordingsDirectory:      options.RecordingsDirectory,
+			AuthTokenKeys:            options.AuthTokenKeys,
 		},
 		rrwebremoteaccess.Hooks{
 			Authenticate: options.Authenticate,
